@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
@@ -8,7 +8,7 @@ import {
   ImageBackground,
   Image,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -30,8 +30,15 @@ export default function Home() {
   const [name, setName] = useState<string>("Friend");
   const [completed, setCompleted] = useState<number | null>(null);
 
-  useEffect(() => {
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useFocusEffect(useCallback(() => {
     if (!user) return;
+    let active = true;
+    setLoadFailed(false);
+    setName(user.email?.split("@")[0] || "Friend");
+    setCompleted(null);
     (async () => {
       const [{ data: profile, error: profileError }, answers] = await Promise.all([
         supabase
@@ -44,16 +51,17 @@ export default function Home() {
           .select("question_id")
           .eq("user_id", user.id),
       ]);
+      if (!active) return;
       if (profile?.name) setName(profile.name);
-      else if (user.email) setName(user.email.split("@")[0]);
-      if (profileError || answers.error || !answers.data) {
-        setCompleted(null);
-        return;
-      }
-      const unique = new Set(answers.data.map((r: any) => r.question_id));
+      if (profileError || answers.error || !answers.data) setLoadFailed(true);
+      if (answers.error || !answers.data) return;
+      const unique = new Set(answers.data.map((r) => r.question_id));
       setCompleted(unique.size);
-    })();
-  }, [user]);
+    })().catch(() => {
+      if (active) setLoadFailed(true);
+    });
+    return () => { active = false; };
+  }, [user, attempt]));
 
   const greeting = greetingForHour(new Date().getHours());
   const total = QUESTIONS.length;
@@ -86,10 +94,16 @@ export default function Home() {
         >
           <View style={styles.welcomeBlock}>
             <Text style={styles.greeting}>Good {greeting}, {name}</Text>
-            <Text style={styles.welcomeSub}>
-              You've taken {completed} step{completed === 1 ? "" : "s"} on your
-              journey inward.
-            </Text>
+            {loadFailed ? (
+              <Pressable onPress={() => setAttempt((n) => n + 1)}>
+                <Text style={styles.welcomeSub}>Could not load your details. Tap to retry.</Text>
+              </Pressable>
+            ) : completed !== null && (
+              <Text style={styles.welcomeSub}>
+                You've taken {completed} step{completed === 1 ? "" : "s"} on your
+                journey inward.
+              </Text>
+            )}
           </View>
 
           <View style={styles.heroCard}>
@@ -145,7 +159,9 @@ export default function Home() {
             </View>
             <View style={styles.progressLabelRow}>
               <Text style={styles.progressLabel}>
-                {completed === null ? "Progress unavailable" : `${completed} / ${total} Questions`}
+                {completed === null
+                  ? (loadFailed ? "Progress unavailable" : "Loading progress…")
+                  : `${completed} / ${total} Questions`}
               </Text>
               <Text style={styles.progressPct}>
                 {progress !== null && `${Math.round(progress)}%`}

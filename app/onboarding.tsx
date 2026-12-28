@@ -33,6 +33,8 @@ export default function Onboarding() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const resetting = useRef(false);
+  const [sendingReset, setSendingReset] = useState(false);
 
   const goTo = (idx: number) => {
     scrollRef.current?.scrollTo({ x: idx * width, animated: true });
@@ -104,15 +106,23 @@ export default function Onboarding() {
   };
 
   const onForgotPassword = async () => {
-    if (!email) {
+    if (resetting.current) return;
+    if (!email.trim()) {
       Alert.alert("Enter your email", "Type your email above, then tap reset.");
       return;
     }
-    const { error } = await resetPassword(email);
-    Alert.alert(
-      error ? "Could not send reset" : "Check your email",
-      error ?? "We sent a password reset link to your inbox."
-    );
+    resetting.current = true;
+    setSendingReset(true);
+    try {
+      const { error } = await resetPassword(email.trim());
+      Alert.alert(
+        error ? "Could not send reset" : "Check your email",
+        error ?? "Open the newest reset link on this phone right away. Older links may no longer work."
+      );
+    } finally {
+      resetting.current = false;
+      setSendingReset(false);
+    }
   };
 
   return (
@@ -275,8 +285,8 @@ export default function Onboarding() {
             </Pressable>
 
             {mode === "signin" && (
-              <Pressable onPress={onForgotPassword}>
-                <Text style={styles.forgot}>Forgot password?</Text>
+              <Pressable onPress={onForgotPassword} disabled={sendingReset || submitting}>
+                <Text style={styles.forgot}>{sendingReset ? "Sending…" : "Forgot password?"}</Text>
               </Pressable>
             )}
           </View>

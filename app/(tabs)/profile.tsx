@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   View,
   Text,
@@ -9,7 +9,7 @@ import {
   Modal,
   TextInput,
 } from "react-native";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -38,8 +38,17 @@ export default function Profile() {
   const [draftName, setDraftName] = useState("");
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useFocusEffect(useCallback(() => {
     if (!user) return;
+    let active = true;
+    setLoadFailed(false);
+    setName(user.email?.split("@")[0] || "Friend");
+    setCrossroadsCount(null);
+    setChatCount(null);
+    setInsightCount(null);
     (async () => {
       const [{ data: profile, error: profileError }, answers, chats, insights] = await Promise.all([
         supabase.from("profiles").select("name").eq("id", user.id).maybeSingle(),
@@ -56,16 +65,20 @@ export default function Profile() {
           .select("id", { count: "exact", head: true })
           .eq("user_id", user.id),
       ]);
-      if (profileError || answers.error || chats.error || insights.error) {
-        Alert.alert("Profile unavailable", "Some details could not be loaded. Please try again later.");
+      if (!active) return;
+      if (profileError || answers.error || chats.error || insights.error ||
+        answers.count === null || chats.count === null || insights.count === null) {
+        setLoadFailed(true);
       }
       if (profile?.name) setName(profile.name);
-      else if (user.email) setName(user.email.split("@")[0]);
-      setCrossroadsCount(answers.count);
-      setChatCount(chats.count);
-      setInsightCount(insights.count);
-    })();
-  }, [user]);
+      setCrossroadsCount(answers.error ? null : answers.count);
+      setChatCount(chats.error ? null : chats.count);
+      setInsightCount(insights.error ? null : insights.count);
+    })().catch(() => {
+      if (active) setLoadFailed(true);
+    });
+    return () => { active = false; };
+  }, [user, attempt]));
 
   const openEditName = () => {
     setDraftName(name);
@@ -187,6 +200,11 @@ export default function Profile() {
             <View style={styles.sectionLine} />
           </View>
 
+          {loadFailed && (
+            <Pressable onPress={() => setAttempt((n) => n + 1)}>
+              <Text style={styles.aboutText}>Some details could not be loaded. Tap to retry.</Text>
+            </Pressable>
+          )}
           <View style={styles.statsRow}>
             {stats.map((s) => (
               <Pressable

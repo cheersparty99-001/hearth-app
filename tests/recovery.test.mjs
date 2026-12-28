@@ -47,6 +47,7 @@ test("PKCE recovery uses the original device and only the exchanged token can up
     },
   }, async (url, init) => {
     calls.push({ url, ...init, body: JSON.parse(init.body) });
+    if (calls.length === 2) return Response.json({});
     return Response.json({ access_token: "temporary" });
   });
   assert.equal(await api.exchangeRecovery("code"), null);
@@ -54,13 +55,15 @@ test("PKCE recovery uses the original device and only the exchanged token can up
   await api.requestRecovery("user@example.test");
   assert.equal(calls[0].url, "https://example.test/auth/v1/recover?redirect_to=hearth%3A%2F%2Freset-password");
   assert.equal(calls[0].body.code_challenge_method, "s256");
+  assert.equal(await api.exchangeRecovery("code"), null);
+  assert.equal(storage.size, 1);
   const token = await api.exchangeRecovery("code");
   assert.equal(calls[1].body.auth_code, "code");
   assert.equal(calls[0].body.code_challenge, createHash("sha256").update(calls[1].body.code_verifier).digest("base64url"));
   assert.equal(storage.size, 0);
   assert.equal(await api.updateRecoveredPassword(token, "new-password"), 200);
-  assert.equal(calls[2].headers.Authorization, "Bearer temporary");
-  assert.equal(calls[2].method, "PUT");
+  assert.equal(calls[3].headers.Authorization, "Bearer temporary");
+  assert.equal(calls[3].method, "PUT");
 });
 
 test("a lost survey response can be retried after relaunch without reusing another account's ID", async () => {

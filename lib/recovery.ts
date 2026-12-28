@@ -35,8 +35,9 @@ export async function exchangeRecovery(code: string): Promise<string | null> {
   });
   if (!response.ok) return null;
   const { access_token } = await response.json();
+  if (typeof access_token !== "string" || !access_token) return null;
   await SecureStore.deleteItemAsync(verifierKey);
-  return typeof access_token === "string" && access_token ? access_token : null;
+  return access_token;
 }
 
 export async function updateRecoveredPassword(token: string, password: string) {

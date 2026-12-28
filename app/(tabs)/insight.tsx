@@ -1,7 +1,7 @@
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, Pressable, Image } from "react-native";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Colors } from "../../constants/colors";
@@ -53,10 +53,23 @@ export default function Insight() {
   const [profile, setProfile] = useState<ProfileView | null>(null);
   const [loading, setLoading] = useState(true);
   const [saved, setSaved] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const lastPreview = useRef<string | null>(null);
 
-  useEffect(() => {
-    // Fresh result passed via navigation params
-    if (params.topDimension && PROFILES[params.topDimension as WellnessDimension]) {
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    setLoadFailed(false);
+    setLoading(true);
+    setProfile(null);
+    if (!user) {
+      setLoading(false);
+      return;
+    }
+    // Keep the confirmed submission visible until the next focus.
+    const preview = [params.topDimension, params.stress, params.anxiety, params.depression, params.sleep].join("/");
+    if (lastPreview.current !== preview && params.topDimension &&
+      PROFILES[params.topDimension as WellnessDimension]) {
       const topDimension = params.topDimension as WellnessDimension;
       const scores: Scores = {
         stress: Number(params.stress) || 0,
@@ -74,23 +87,22 @@ export default function Insight() {
         scores,
         topDimension,
       });
+      lastPreview.current = preview;
       setLoading(false);
       return;
     }
 
-    // Otherwise load the most recent insight from Supabase
-    if (!user) {
-      setLoading(false);
-      return;
-    }
     (async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("insights")
         .select("*")
         .eq("user_id", user.id)
         .order("created_at", { ascending: false })
+        .order("id", { ascending: false })
         .limit(1)
         .maybeSingle();
+      if (!active) return;
+      if (error) throw error;
       if (data) {
         const scores: Scores = {
           stress: data.stress_score ?? 0,
@@ -111,17 +123,23 @@ export default function Insight() {
           scores,
           topDimension,
         });
-      }
+      } else setProfile(null);
       setLoading(false);
-    })();
+    })().catch(() => {
+      if (!active) return;
+      setLoadFailed(true);
+      setLoading(false);
+    });
+    return () => { active = false; };
   }, [
     user,
+    attempt,
     params.topDimension,
     params.stress,
     params.anxiety,
     params.depression,
     params.sleep,
-  ]);
+  ]));
 
   if (loading) {
     return (
@@ -136,7 +154,7 @@ export default function Insight() {
     );
   }
 
-  if (!profile) {
+  if (loadFailed || !profile) {
     return (
       <View style={styles.root}>
         <StatusBar style="light" />
@@ -145,15 +163,16 @@ export default function Insight() {
             <View style={styles.emptyIcon}>
               <Ionicons name="leaf" size={52} color={Colors.accent.light} />
             </View>
-            <Text style={styles.emptyTitle}>No profile yet</Text>
+            <Text style={styles.emptyTitle}>{loadFailed ? "Profile unavailable" : "No profile yet"}</Text>
             <Text style={styles.emptyText}>
-              Complete the Wellness Profiler first to see your profile emerge.
+              {loadFailed ? "Check your connection and try again." :
+                "Complete the Wellness Profiler first to see your profile emerge."}
             </Text>
             <Pressable
               style={styles.talkBtn}
-              onPress={() => router.push("/(tabs)/crossroads")}
+              onPress={() => loadFailed ? setAttempt((n) => n + 1) : router.push("/(tabs)/crossroads")}
             >
-              <Text style={styles.talkBtnText}>Start Profiler</Text>
+              <Text style={styles.talkBtnText}>{loadFailed ? "Retry" : "Start Profiler"}</Text>
             </Pressable>
           </View>
         </SafeAreaView>
