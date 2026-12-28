@@ -33,9 +33,13 @@ name: Registration consent and policy links
     timeout: 15000
 - assertVisible: "I’m at least 13.*"
 - scrollUntilVisible:
-    element: "Create Account"
+    element:
+      text: "Create Account"
+      below: "I’m at least 13.*"
     direction: DOWN
     timeout: 15000
-- tapOn: "Create Account"
+- tapOn:
+    text: "Create Account"
+    below: "I’m at least 13.*"
 - assertVisible: "Before you register"
 - tapOn: "OK"

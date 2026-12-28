@@ -8,12 +8,16 @@ name: Welcome, onboarding and authentication
     timeout: 45000
 - tapOn: "Start Your Journey"
 - assertVisible: "Discover Your Path"
-- tapOn: "Next"
+- tapOn:
+    text: "Next"
+    below: "Discover Your Path"
 - extendedWaitUntil:
     visible: "Meet Ember"
     timeout: 10000
 - waitForAnimationToEnd
-- tapOn: "Next"
+- tapOn:
+    text: "Next"
+    below: "Meet Ember"
 - assertVisible: "Email"
 - assertVisible: "Password"
 - scrollUntilVisible:

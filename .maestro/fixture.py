@@ -2,7 +2,7 @@
 import json
 import sys
 from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 from uuid import uuid4
@@ -46,7 +46,12 @@ class Fixture(BaseHTTPRequestHandler):
         owner = "id" if table == "profiles" else "user_id"
         if table not in tables or query.get(owner) != [f"eq.{USER}"]:
             return self.respond({}, 400)
-        rows = tables[table][::-1]
+        # Read only the latest rows requested by the app, in its requested order.
+        rows = tables[table][:]
+        if query.get("order", [""])[0].startswith("created_at.desc"):
+            rows.reverse()
+        if query.get("limit"):
+            rows = rows[:int(query["limit"][0])]
         if query.get("role") == ["eq.assistant"]:
             rows = [row for row in rows if row["role"] == "assistant"]
         if self.command == "GET" and "saved" in steps:
@@ -138,5 +143,5 @@ if __name__ == "__main__":
         sys.exit(0 if report["passed"] else 1)
     if sys.argv[1:]:
         sys.exit("Expected --verify or no arguments")
-    with HTTPServer((HOST, PORT), Fixture) as server:
+    with ThreadingHTTPServer((HOST, PORT), Fixture) as server:
         server.serve_forever()

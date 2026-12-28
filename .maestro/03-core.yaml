@@ -36,7 +36,7 @@ tags:
     visible: "Profile"
     timeout: 30000
 - tapOn: "Profile"
-- assertVisible: "${'^' + QA_EMAIL.replace('.', '[.]') + '$'}"
+- assertVisible: "${'^' + QA_EMAIL.replace(/[.]/g, '[.]') + '$'}"
 - tapOn: "Meditate"
 - assertVisible: "Forest Meditation"
 - tapOn: "You Can Rest Now"
@@ -113,6 +113,7 @@ tags:
       text: "Reflect"
       enabled: true
     timeout: 60000
+- assertVisible: "Take a moment to notice what feels most important today[.]"
 - tapOn: "Profile"
 - extendedWaitUntil:
     visible: "^2$"
@@ -139,6 +140,7 @@ tags:
     element: "Help me reflect on what I'm carrying today[.]"
     direction: UP
     timeout: 15000
+- assertVisible: "Take a moment to notice what feels most important today[.]"
 - tapOn: "Profile"
 - extendedWaitUntil:
     visible: "^15$"
@@ -147,7 +149,7 @@ tags:
 - assertVisible: "^2$"
 
 # Only the exact email on this profile authorizes the destructive action.
-- copyTextFrom: "${'^' + QA_EMAIL.replace('.', '[.]') + '$'}"
+- copyTextFrom: "${'^' + QA_EMAIL.replace(/[.]/g, '[.]') + '$'}"
 - assertTrue: ${maestro.copiedText === QA_EMAIL}
 - scrollUntilVisible:
     element: "Delete Account"
@@ -155,7 +157,9 @@ tags:
     timeout: 15000
 - tapOn: "Delete Account"
 - assertVisible: "Delete your account[?]"
-- tapOn: "Delete Account"
+- tapOn:
+    text: "Delete Account"
+    below: "Delete your account[?]"
 - extendedWaitUntil:
     visible: "Discover Your Path"
     timeout: 30000
