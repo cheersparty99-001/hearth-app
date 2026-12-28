@@ -1,1 +1,1 @@
-retry onboarding and policy checks using Intel simulator
+run complete iOS suite with isolated lifecycle and reset checks
