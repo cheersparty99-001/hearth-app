@@ -10,7 +10,7 @@ import {
   ActivityIndicator,
   Alert,
 } from "react-native";
-import { Audio, AVPlaybackStatus } from "expo-av";
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer, type AudioSource } from "expo-audio";
 import { LinearGradient } from "expo-linear-gradient";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -22,7 +22,7 @@ interface Track {
   id: number;
   title: string;
   day: string;
-  source: any;
+  source: AudioSource;
 }
 
 const TRACKS: Track[] = [
@@ -75,155 +75,95 @@ export default function Meditation() {
   const [favorited, setFavorited] = useState(false);
   const [playerOpen, setPlayerOpen] = useState(false);
 
-  const soundRef = useRef<Audio.Sound | null>(null);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const soundRef = useRef<AudioPlayer | null>(null);
+  const subscriptionRef = useRef<{ remove(): void } | null>(null);
   const sleepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [sleepMinutes, setSleepMinutes] = useState<number | null>(null);
 
+  const releasePlayer = () => {
+    subscriptionRef.current?.remove();
+    subscriptionRef.current = null;
+    soundRef.current?.release();
+    soundRef.current = null;
+  };
+
   useEffect(() => {
-    if (__DEV__) console.log("[AUDIO] mount → setAudioModeAsync");
-    Audio.setAudioModeAsync({
-      playsInSilentModeIOS: true,
-      staysActiveInBackground: true,
-      shouldDuckAndroid: true,
-    })
-      .catch((e) => { if (__DEV__) console.log("AUDIO ERROR (setAudioMode):", e); });
+    setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: true,
+      interruptionMode: "duckOthers",
+    }).catch(() => setLoadError("Audio settings unavailable."));
 
     return () => {
-      if (__DEV__) console.log("[AUDIO] unmount → cleanup");
-      if (intervalRef.current) clearInterval(intervalRef.current);
       if (sleepTimerRef.current) clearTimeout(sleepTimerRef.current);
-      soundRef.current
-        ?.unloadAsync()
-        .catch((e) => { if (__DEV__) console.log("AUDIO ERROR (unmount unload):", e); });
+      releasePlayer();
     };
   }, []);
 
-  // Pushed status updates from the native player (load progress + errors).
-  // `track` is bound at load time so the finish handler knows which track
-  // ended (component state would be stale inside this native callback).
-  const handleStatus = (status: AVPlaybackStatus, track: Track) => {
-    if (!status.isLoaded) {
-      if (__DEV__ && status.error) console.log("AUDIO ERROR (status.error):", status.error);
-      return;
-    }
-    setPosition(status.positionMillis);
-    setDuration(status.durationMillis ?? 0);
-    setIsPlaying(status.isPlaying);
-    if (status.didJustFinish) {
-      if (__DEV__) console.log(`[AUDIO] finished ${track.day} "${track.title}"`);
-      const currentIndex = TRACKS.findIndex((t) => t.id === track.id);
-      const next = TRACKS[currentIndex + 1];
-      if (next) {
-        if (__DEV__) console.log(`[AUDIO] auto-advancing to ${next.day} "${next.title}"`);
-        loadAndPlay(next);
-      } else {
-        if (__DEV__) console.log("[AUDIO] last track finished — stopping (no loop)");
-        setIsPlaying(false);
-        setPosition(0);
-      }
-    }
-  };
-
-  const startPolling = () => {
-    if (intervalRef.current) clearInterval(intervalRef.current);
-    intervalRef.current = setInterval(async () => {
-      const sound = soundRef.current;
-      if (!sound) return;
-      try {
-        const status = await sound.getStatusAsync();
-        if (status.isLoaded) {
-          setPosition(status.positionMillis);
-          setDuration(status.durationMillis ?? 0);
-          setIsPlaying(status.isPlaying);
-          // Track-finish (and auto-advance) is handled in handleStatus.
-        }
-      } catch (e) {
-        if (__DEV__) console.error("Status poll error:", e);
-      }
-    }, 500);
-  };
-
-  const unloadCurrent = async () => {
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
-    if (soundRef.current) {
-      try {
-        await soundRef.current.unloadAsync();
-      } catch (e) {
-        if (__DEV__) console.error("Unload error:", e);
-      }
-      soundRef.current = null;
-    }
-  };
-
-  const loadAndPlay = async (track: Track) => {
-    if (__DEV__) console.log(`[AUDIO] loadAndPlay START → ${track.day} "${track.title}"`);
+  const loadAndPlay = (track: Track) => {
+    releasePlayer();
+    setActiveTrack(track);
+    setPosition(0);
+    setDuration(0);
+    setIsPlaying(false);
     setLoadError(null);
     setLoading(true);
     try {
-      if (__DEV__) console.log("[AUDIO] unloading previous sound (if any)...");
-      await unloadCurrent();
-      setActiveTrack(track);
-      setPosition(0);
-      setDuration(0);
-      if (__DEV__) console.log(
-        "[AUDIO] calling createAsync (downloadFirst=FALSE, shouldPlay=true)..."
-      );
-      const { sound, status } = await Audio.Sound.createAsync(
-        track.source,
-        { shouldPlay: true },
-        (st) => handleStatus(st, track),
-        /* downloadFirst */ false
-      );
-      if (__DEV__) console.log(
-        `[AUDIO] createAsync RESOLVED. isLoaded=${status.isLoaded}`,
-        status
-      );
+      const sound = createAudioPlayer(track.source, { updateInterval: 500 });
       soundRef.current = sound;
-      setIsPlaying(true);
-      startPolling();
-      if (__DEV__) console.log("[AUDIO] polling started, sound stored");
-    } catch (e) {
-      if (__DEV__) console.log("AUDIO ERROR (createAsync/loadAndPlay):", e);
-      setLoadError(String(e));
-    } finally {
+      subscriptionRef.current = sound.addListener("playbackStatusUpdate", (status) => {
+        if (soundRef.current !== sound) return;
+        if (status.error) {
+          setLoadError(status.error);
+          setLoading(false);
+          setIsPlaying(false);
+          return;
+        }
+        // The native player can detach the last item as it finishes.
+        if (status.didJustFinish) {
+          const next = TRACKS[TRACKS.findIndex((t) => t.id === track.id) + 1];
+          if (next) {
+            // Let the native status event finish before releasing its player.
+            setTimeout(() => {
+              if (soundRef.current === sound) loadAndPlay(next);
+            }, 0);
+          } else {
+            setIsPlaying(false);
+            setPosition(0);
+            sound.seekTo(0).catch(() => {
+              if (soundRef.current === sound) setLoadError("Could not restart playback.");
+            });
+          }
+          return;
+        }
+        if (!status.isLoaded) return;
+        setLoading(false);
+        setPosition(status.currentTime * 1000);
+        setDuration(status.duration * 1000);
+        setIsPlaying(status.playing);
+      });
+      sound.play();
+    } catch {
+      releasePlayer();
       setLoading(false);
+      setLoadError("Please try again.");
     }
   };
 
-  const togglePlay = async () => {
-    if (__DEV__) console.log("[AUDIO] togglePlay tapped");
+  const togglePlay = () => {
     const sound = soundRef.current;
-    if (!sound) {
-      if (__DEV__) console.log("[AUDIO] togglePlay: no sound loaded");
+    if (loading || !activeTrack) return;
+    if (loadError || !sound) {
+      loadAndPlay(activeTrack);
       return;
     }
-    try {
-      const status = await sound.getStatusAsync();
-      if (!status.isLoaded) {
-        if (__DEV__) console.log("[AUDIO] togglePlay: sound not loaded yet");
-        return;
-      }
-      if (status.isPlaying) {
-        if (__DEV__) console.log("[AUDIO] pausing");
-        await sound.pauseAsync();
-        setIsPlaying(false);
-      } else {
-        if (__DEV__) console.log("[AUDIO] resuming play");
-        await sound.playAsync();
-        setIsPlaying(true);
-      }
-    } catch (e) {
-      if (__DEV__) console.log("AUDIO ERROR (togglePlay):", e);
-    }
+    if (sound.playing) sound.pause();
+    else if (!sound.isLoaded) loadAndPlay(activeTrack);
+    else sound.play();
   };
 
   const onSelectTrack = (track: Track) => {
-    if (__DEV__) console.log(`[AUDIO] tapped ${track.day} (active=${activeTrack?.day})`);
-    if (activeTrack?.id === track.id) {
+    if (activeTrack?.id === track.id && !loadError) {
       // Already loaded — just reopen the full-screen player, keep playing.
       setPlayerOpen(true);
     } else {
@@ -237,10 +177,10 @@ export default function Meditation() {
     if (!sound || duration <= 0 || barWidth <= 0) return;
     const ratio = Math.max(0, Math.min(1, locationX / barWidth));
     try {
-      await sound.setPositionAsync(ratio * duration);
-      setPosition(ratio * duration);
-    } catch (e) {
-      if (__DEV__) console.error("Seek error:", e);
+      await sound.seekTo(ratio * duration / 1000);
+      if (soundRef.current === sound) setPosition(ratio * duration);
+    } catch {
+      if (soundRef.current === sound) setLoadError("Could not seek.");
     }
   };
 
@@ -250,10 +190,10 @@ export default function Meditation() {
     if (!sound) return;
     const target = Math.max(0, Math.min(duration || 0, position + deltaMs));
     try {
-      await sound.setPositionAsync(target);
-      setPosition(target);
-    } catch (e) {
-      if (__DEV__) console.log("AUDIO ERROR (seekBy):", e);
+      await sound.seekTo(target / 1000);
+      if (soundRef.current === sound) setPosition(target);
+    } catch {
+      if (soundRef.current === sound) setLoadError("Could not seek.");
     }
   };
 
@@ -273,7 +213,6 @@ export default function Meditation() {
 
   const closePlayer = () => {
     // Return to the list but keep audio playing — the mini-player takes over.
-    if (__DEV__) console.log("[AUDIO] minimizing player (audio keeps playing)");
     setPlayerOpen(false);
   };
 
@@ -296,7 +235,7 @@ export default function Meditation() {
     setSleepMinutes(minutes);
     if (minutes && minutes > 0) {
       sleepTimerRef.current = setTimeout(() => {
-        soundRef.current?.pauseAsync().catch(() => undefined);
+        soundRef.current?.pause();
         setIsPlaying(false);
         setSleepMinutes(null);
         sleepTimerRef.current = null;
@@ -708,7 +647,7 @@ const styles = StyleSheet.create({
     borderRadius: (ART - 36) / 2,
   },
   artLoading: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
   },

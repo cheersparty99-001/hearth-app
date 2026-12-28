@@ -28,7 +28,7 @@ export default function Terms() {
       <StatusBar style="light" />
       <SafeAreaView style={styles.safe} edges={["top"]}>
         <View style={styles.header}>
-          <Pressable onPress={() => router.back()} hitSlop={12}>
+          <Pressable accessibilityLabel="Back" onPress={() => router.back()} hitSlop={12}>
             <Ionicons name="arrow-back" size={24} color={Colors.accent.light} />
           </Pressable>
           <Text style={styles.headerTitle}>Terms of Service</Text>

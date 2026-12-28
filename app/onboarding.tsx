@@ -26,7 +26,7 @@ const { width } = Dimensions.get("window");
 export default function Onboarding() {
   const router = useRouter();
   const { signIn, signUp, resetPassword, signInWithProvider } = useAuth();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [page, setPage] = useState(0);
   const [mode, setMode] = useState<"signup" | "signin">("signup");
   const [accepted, setAccepted] = useState(false);
