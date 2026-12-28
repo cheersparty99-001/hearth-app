@@ -17,13 +17,23 @@ name: Welcome, onboarding and authentication
 - assertVisible: "Email"
 - assertVisible: "Password"
 - scrollUntilVisible:
-    element: "I have an account. Sign in."
+    element: "I have an account[.] Sign in[.]"
     direction: DOWN
     timeout: 15000
-- tapOn: "I have an account. Sign in."
+- tapOn: "I have an account[.] Sign in[.]"
 - assertVisible: "Sign In"
 - scrollUntilVisible:
-    element: "Forgot password?"
+    element: "Forgot password[?]"
     direction: DOWN
     timeout: 15000
-- assertVisible: "Forgot password?"
+- assertVisible: "Forgot password[?]"
+- tapOn: "Forgot password[?]"
+- assertVisible: "Enter your email"
+- tapOn: "OK"
+- scrollUntilVisible:
+    element: "Sign In"
+    direction: UP
+    timeout: 15000
+- tapOn: "Sign In"
+- assertVisible: "Missing fields"
+- tapOn: "OK"

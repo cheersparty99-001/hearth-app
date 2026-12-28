@@ -1,0 +1,161 @@
+appId: com.hearth.fixture
+name: Isolated QA account lifecycle
+tags:
+  - qa-account
+---
+- assertTrue: ${typeof QA_EMAIL === 'string' && /^hearth-qa-[0-9a-f]{32}@example[.]com$/.test(QA_EMAIL)}
+- assertTrue: ${typeof QA_PASSWORD === 'string' && QA_PASSWORD.length >= 20}
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Start Your Journey"
+    timeout: 45000
+- tapOn: "Start Your Journey"
+- tapOn: "Skip"
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element: "I have an account[.] Sign in[.]"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "I have an account[.] Sign in[.]"
+- scrollUntilVisible:
+    element: "Email"
+    direction: UP
+    timeout: 15000
+- tapOn: "Email"
+- inputText: ${QA_EMAIL}
+- tapOn: "Password"
+- inputText: ${QA_PASSWORD}
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Sign In"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Sign In"
+- extendedWaitUntil:
+    visible: "Profile"
+    timeout: 30000
+- tapOn: "Profile"
+- assertVisible: "${'^' + QA_EMAIL.replace('.', '[.]') + '$'}"
+- tapOn: "Meditate"
+- assertVisible: "Forest Meditation"
+- tapOn: "You Can Rest Now"
+- extendedWaitUntil:
+    visible: "0:0[1-9]"
+    timeout: 20000
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Journey"
+    timeout: 45000
+- tapOn: "Journey"
+
+# Select the stress response for all 15 scenarios.
+- assertVisible: "Scenario 1 of 15"
+- tapOn: "I start thinking about unfinished responsibilities[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 2 of 15"
+- tapOn: "Too many responsibilities[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 3 of 15"
+- tapOn: "I immediately think about what needs to be done[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 4 of 15"
+- tapOn: "How am I going to handle everything[?]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 5 of 15"
+- tapOn: "Continue thinking about work or obligations[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 6 of 15"
+- tapOn: "I often feel under pressure[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 7 of 15"
+- tapOn: "Reduce my stress[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 8 of 15"
+- tapOn: "Managing multiple demands[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 9 of 15"
+- tapOn: "Pressured[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 10 of 15"
+- tapOn: "Relaxing[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 11 of 15"
+- tapOn: "Feeling overwhelmed[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 12 of 15"
+- tapOn: "Better balance[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 13 of 15"
+- tapOn: "Feel pressured[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 14 of 15"
+- tapOn: "Life feels demanding[.]"
+- tapOn: "Continue"
+- assertVisible: "Scenario 15 of 15"
+- tapOn: "Relief from pressure[.]"
+- tapOn: "Reveal My Profile"
+- extendedWaitUntil:
+    visible: "The Overloaded Achiever"
+    timeout: 30000
+- tapOn: "Ember"
+- extendedWaitUntil:
+    visible: "I'm here for you[.] How are you feeling today[?]"
+    timeout: 30000
+- tapOn: "Reflect"
+- extendedWaitUntil:
+    visible: "Help me reflect on what I'm carrying today[.]"
+    timeout: 30000
+# The quick action is disabled until the assistant reply has finished saving.
+- extendedWaitUntil:
+    visible:
+      text: "Reflect"
+      enabled: true
+    timeout: 60000
+- tapOn: "Profile"
+- extendedWaitUntil:
+    visible: "^2$"
+    timeout: 15000
+
+# Relaunch without clearing the session and fetch the persisted results.
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible: "Profile"
+    timeout: 45000
+- tapOn: "Insights"
+- extendedWaitUntil:
+    visible: "The Overloaded Achiever"
+    timeout: 30000
+- tapOn: "Ember"
+- extendedWaitUntil:
+    visible:
+      text: "Reflect"
+      enabled: true
+    timeout: 30000
+- waitForAnimationToEnd
+- scrollUntilVisible:
+    element: "Help me reflect on what I'm carrying today[.]"
+    direction: UP
+    timeout: 15000
+- tapOn: "Profile"
+- extendedWaitUntil:
+    visible: "^15$"
+    timeout: 30000
+- assertVisible: "^1$"
+- assertVisible: "^2$"
+
+# Only the exact email on this profile authorizes the destructive action.
+- copyTextFrom: "${'^' + QA_EMAIL.replace('.', '[.]') + '$'}"
+- assertTrue: ${maestro.copiedText === QA_EMAIL}
+- scrollUntilVisible:
+    element: "Delete Account"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Delete Account"
+- assertVisible: "Delete your account[?]"
+- tapOn: "Delete Account"
+- extendedWaitUntil:
+    visible: "Discover Your Path"
+    timeout: 30000

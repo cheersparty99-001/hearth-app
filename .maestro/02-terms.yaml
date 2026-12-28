@@ -8,6 +8,7 @@ name: Registration consent and policy links
     timeout: 45000
 - tapOn: "Start Your Journey"
 - tapOn: "Skip"
+- waitForAnimationToEnd
 - scrollUntilVisible:
     element: "Privacy Policy"
     direction: DOWN
@@ -31,3 +32,10 @@ name: Registration consent and policy links
     direction: DOWN
     timeout: 15000
 - assertVisible: "I’m at least 13.*"
+- scrollUntilVisible:
+    element: "Create Account"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Create Account"
+- assertVisible: "Before you register"
+- tapOn: "OK"
