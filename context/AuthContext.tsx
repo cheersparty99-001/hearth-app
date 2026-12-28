@@ -9,6 +9,7 @@ import type { Session, User } from "@supabase/supabase-js";
 import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
 import { supabase } from "../lib/supabase";
+import { requestRecovery } from "../lib/recovery";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -80,8 +81,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const resetPassword = async (email: string) => {
-    const { error } = await supabase.auth.resetPasswordForEmail(email.trim());
-    return { error: error?.message ?? null };
+    try {
+      await requestRecovery(email);
+      return { error: null };
+    } catch {
+      return { error: "Could not send the reset link. Please try again later." };
+    }
   };
 
   const signInWithProvider = async (provider: OAuthProvider) => {

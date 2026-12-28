@@ -1,3 +1,4 @@
+import { mentionsSelfHarm } from "../../lib/crisis";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
@@ -19,6 +20,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "../../constants/colors";
 import { useAuth } from "../../context/AuthContext";
 import { supabase } from "../../lib/supabase";
+import { loadHistory } from "../../lib/history";
 import {
   EmberError,
   MAX_MESSAGE_LENGTH,
@@ -83,6 +85,16 @@ function formatTime(d: Date): string {
 
 export default function Chat() {
   const { user } = useAuth();
+  return user ? <Conversation key={user.id} userId={user.id} email={user.email} /> : null;
+}
+
+function Conversation({ userId, email }: { userId: string; email?: string }) {
+  const [loading, setLoading] = useState(true);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const fallbackName = useRef(email?.split("@")[0] || "");
+  const active = useRef(false);
+  const busy = useRef(false);
   const [messages, setMessages] = useState<Msg[]>([WELCOME]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -91,45 +103,50 @@ export default function Chat() {
   // Per-user context Ember is given each turn (name + wellness profile + memory)
   const contextRef = useRef<EmberContext>({});
   const memoryRef = useRef<string>("");
+  const memoryAvailable = useRef(false);
   const turnsRef = useRef(0);
 
   useEffect(() => {
-    if (!user) return;
+    active.current = true;
+    let cancelled = false;
+    setLoading(true);
+    setLoadFailed(false);
     (async () => {
-      const [{ data: prof }, { data: msgs }, { data: ins }, { data: mem }] =
-        await Promise.all([
-          supabase.from("profiles").select("name").eq("id", user.id).maybeSingle(),
-          supabase
-            .from("chat_messages")
-            .select("id, role, content, created_at")
-            .eq("user_id", user.id)
-            .order("created_at", { ascending: true })
-            .limit(30),
-          supabase
-            .from("insights")
-            .select("pattern_title, pattern_body, strengths, growth")
-            .eq("user_id", user.id)
-            .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle(),
-          supabase
-            .from("user_memory")
-            .select("summary")
-            .eq("user_id", user.id)
-            .maybeSingle(),
-        ]);
+      const [profileResult, history, insightResult, memoryResult] = await Promise.all([
+        supabase.from("profiles").select("name").eq("id", userId).maybeSingle(),
+        loadHistory(supabase, userId),
+        supabase
+          .from("insights")
+          .select("pattern_title, pattern_body, strengths, growth")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from("user_memory")
+          .select("summary")
+          .eq("user_id", userId)
+          .maybeSingle(),
+      ]);
 
-      if (msgs && msgs.length > 0) {
-        const loaded: Msg[] = msgs.map((d: any) => ({
-          id: d.id,
-          role: d.role as "user" | "assistant",
-          content: d.content,
-          createdAt: new Date(d.created_at),
-        }));
-        setMessages([WELCOME, ...loaded]);
+      if (cancelled) return;
+      if (profileResult.error || insightResult.error || memoryResult.error) {
+        Alert.alert("Some context is unavailable", "Ember may have less context for this conversation.");
       }
+      const prof = profileResult.data;
+      const ins = insightResult.data;
+      const mem = memoryResult.data;
+      memoryAvailable.current = !memoryResult.error;
+      turnsRef.current = history.turns;
+      const loaded: Msg[] = history.messages.map((d) => ({
+        id: d.id,
+        role: d.role as "user" | "assistant",
+        content: d.content,
+        createdAt: new Date(d.created_at),
+      }));
+      setMessages([WELCOME, ...loaded]);
 
-      const name = prof?.name || user.email?.split("@")[0] || "";
+      const name = prof?.name || fallbackName.current;
       let profile = "";
       if (ins) {
         const strengths = Array.isArray(ins.strengths)
@@ -142,8 +159,17 @@ export default function Chat() {
       const memory = mem?.summary ?? "";
       memoryRef.current = memory;
       contextRef.current = { name, profile, memory };
-    })();
-  }, [user]);
+      setLoading(false);
+    })().catch(() => {
+      if (!cancelled) {
+        setLoadFailed(true);
+      }
+    });
+    return () => {
+      cancelled = true;
+      active.current = false;
+    };
+  }, [userId, loadAttempt]);
 
   useEffect(() => {
     const t = setTimeout(
@@ -155,28 +181,44 @@ export default function Chat() {
 
   const send = async (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || loading || busy.current) return;
+    if (mentionsSelfHarm(trimmed)) {
+      Alert.alert("Get immediate support", "If you may hurt yourself or are in immediate danger, call your local emergency services now. Reach out to someone you trust who can stay with you.");
+    }
     if (trimmed.length > MAX_MESSAGE_LENGTH) {
       Alert.alert("Message too long", new EmberError(413).message);
       return;
     }
-    setInput("");
-
-    const userMsg: Msg = {
-      id: `u-${Date.now()}`,
-      role: "user",
-      content: trimmed,
-      createdAt: new Date(),
-    };
-    setMessages((m) => [...m, userMsg]);
+    busy.current = true;
     setSending(true);
-
-    if (user) {
-      supabase
-        .from("chat_messages")
-        .insert({ user_id: user.id, role: "user", content: trimmed })
-        .then(() => undefined);
+    let userMsg: Msg;
+    try {
+      const { data, error } = await supabase.from("chat_messages")
+        .insert({ user_id: userId, role: "user", content: trimmed })
+        .select("id, created_at")
+        .single();
+      if (error || !data) throw new Error("Message save failed");
+      userMsg = {
+        id: data.id,
+        role: "user",
+        content: trimmed,
+        createdAt: new Date(data.created_at),
+      };
+    } catch {
+      if (active.current) {
+        Alert.alert("Could not confirm your message was saved", "Check your chat history before trying again.");
+      }
+      busy.current = false;
+      setSending(false);
+      return;
     }
+    if (!active.current) {
+      busy.current = false;
+      setSending(false);
+      return;
+    }
+    setInput("");
+    setMessages((m) => [...m, userMsg]);
 
     const history = [...messages, userMsg]
       .filter((m) => m.id !== "welcome" && !m.failed)
@@ -206,33 +248,38 @@ export default function Chat() {
       );
       setAssistant(reply);
 
-      if (user) {
-        supabase
-          .from("chat_messages")
-          .insert({ user_id: user.id, role: "assistant", content: reply })
-          .then(() => undefined);
+      try {
+        const { error } = await supabase.from("chat_messages")
+          .insert({ user_id: userId, role: "assistant", content: reply });
+        if (error) throw error;
+      } catch {
+        if (active.current) {
+          Alert.alert("Reply may be missing from history", "Copy it before leaving this conversation.");
+        }
+        return;
+      }
 
-        // Every few turns, distill durable facts into long-term memory.
-        turnsRef.current += 1;
-        if (turnsRef.current >= 4) {
+      turnsRef.current += 1;
+      if (turnsRef.current >= 4 && active.current && memoryAvailable.current) {
+        const recent = [...history, { role: "assistant" as const, content: reply }].slice(-12);
+        try {
+          const summary = await updateMemory(recent, memoryRef.current);
+          if (!active.current) return;
+          if (summary !== memoryRef.current) {
+            const { error } = await supabase.from("user_memory").upsert({
+              user_id: userId,
+              summary,
+              updated_at: new Date().toISOString(),
+            });
+            if (error) throw error;
+            memoryRef.current = summary;
+            contextRef.current = { ...contextRef.current, memory: summary };
+          }
           turnsRef.current = 0;
-          const recent = [...history, { role: "assistant" as const, content: reply }].slice(-12);
-          updateMemory(recent, memoryRef.current)
-            .then((summary) => {
-              if (summary && summary !== memoryRef.current) {
-                memoryRef.current = summary;
-                contextRef.current = { ...contextRef.current, memory: summary };
-                supabase
-                  .from("user_memory")
-                  .upsert({
-                    user_id: user.id,
-                    summary,
-                    updated_at: new Date().toISOString(),
-                  })
-                  .then(() => undefined);
-              }
-            })
-            .catch(() => undefined);
+        } catch {
+          if (active.current) {
+            Alert.alert("Memory update failed", "Your messages are saved. Ember will try again later.");
+          }
         }
       }
     } catch (e) {
@@ -241,6 +288,7 @@ export default function Chat() {
         m.map((msg) => msg.id === assistantId ? { ...msg, content, failed: true } : msg)
       );
     } finally {
+      busy.current = false;
       setSending(false);
     }
   };
@@ -275,7 +323,7 @@ export default function Chat() {
               <ActivityIndicator color={Colors.accent.light} />
             ) : (
               <>
-                <Text style={styles.bubbleText}>{item.content}</Text>
+                <Text selectable style={styles.bubbleText}>{item.content}</Text>
                 <View style={styles.emberMeta}>
                   {focus && (
                     <Ionicons
@@ -298,7 +346,7 @@ export default function Chat() {
     return (
       <View style={styles.userRow}>
         <View style={styles.bubbleUser}>
-          <Text style={styles.bubbleText}>{item.content}</Text>
+          <Text selectable style={styles.bubbleText}>{item.content}</Text>
           <View style={styles.userMeta}>
             <Text style={styles.timestamp}>
               {formatTime(item.createdAt)}
@@ -361,13 +409,21 @@ export default function Chat() {
           behavior={Platform.OS === "ios" ? "padding" : undefined}
           keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 0}
         >
-          <FlatList
-            ref={listRef}
-            data={messages}
-            keyExtractor={(m) => m.id}
-            contentContainerStyle={styles.list}
-            renderItem={renderItem}
-          />
+          {loadFailed ? (
+            <Pressable style={styles.quickBtn} onPress={() => setLoadAttempt(n => n + 1)}>
+              <Text style={styles.quickLabel}>Could not load messages. Tap to retry.</Text>
+            </Pressable>
+          ) : loading ? (
+            <ActivityIndicator color={Colors.accent.light} />
+          ) : (
+            <FlatList
+              ref={listRef}
+              data={messages}
+              keyExtractor={(m) => m.id}
+              contentContainerStyle={styles.list}
+              renderItem={renderItem}
+            />
+          )}
 
           <View style={styles.bottomArea}>
             <ScrollView
@@ -380,7 +436,7 @@ export default function Chat() {
                   key={a.label}
                   style={styles.quickBtn}
                   onPress={() => send(a.prompt)}
-                  disabled={sending}
+                  disabled={loading || sending}
                 >
                   <Ionicons name={a.icon} size={18} color={a.iconColor} />
                   <Text style={styles.quickLabel}>{a.label}</Text>
@@ -390,8 +446,7 @@ export default function Chat() {
 
             <View style={styles.inputShell}>
               <Text style={styles.disclaimer}>
-                Ember offers support, not therapy. In crisis, contact
-                Befrienders MY 03-7627 2929.
+                In immediate danger? Contact local emergency services.
               </Text>
               <View style={styles.inputBar}>
                 <TextInput
@@ -401,14 +456,14 @@ export default function Chat() {
                   value={input}
                   onChangeText={setInput}
                   multiline
-                  editable={!sending}
+                  editable={!loading && !sending}
                 />
                 <Pressable
                   style={[
                     styles.sendBtn,
-                    (!input.trim() || sending) && styles.sendDisabled,
+                    (!input.trim() || loading || sending) && styles.sendDisabled,
                   ]}
-                  disabled={!input.trim() || sending}
+                  disabled={!input.trim() || loading || sending}
                   onPress={() => send(input)}
                 >
                   <Ionicons

@@ -15,12 +15,13 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "../../constants/colors";
 import { useAuth } from "../../context/AuthContext";
+import { clearPendingJourney } from "../../lib/journey";
 import { supabase } from "../../lib/supabase";
 
 type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
 type StatItem = {
-  value: number;
+  value: number | null;
   label: string;
   icon: IoniconName;
   route: "/(tabs)/crossroads" | "/(tabs)/insight" | "/(tabs)/chat";
@@ -30,9 +31,9 @@ export default function Profile() {
   const router = useRouter();
   const { user, signOut } = useAuth();
   const [name, setName] = useState<string>("Friend");
-  const [crossroadsCount, setCrossroadsCount] = useState(0);
-  const [chatCount, setChatCount] = useState(0);
-  const [insightCount, setInsightCount] = useState(0);
+  const [crossroadsCount, setCrossroadsCount] = useState<number | null>(null);
+  const [chatCount, setChatCount] = useState<number | null>(null);
+  const [insightCount, setInsightCount] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [saving, setSaving] = useState(false);
@@ -40,7 +41,7 @@ export default function Profile() {
   useEffect(() => {
     if (!user) return;
     (async () => {
-      const [{ data: profile }, answers, chats, insights] = await Promise.all([
+      const [{ data: profile, error: profileError }, answers, chats, insights] = await Promise.all([
         supabase.from("profiles").select("name").eq("id", user.id).maybeSingle(),
         supabase
           .from("crossroads_answers")
@@ -55,11 +56,14 @@ export default function Profile() {
           .select("id", { count: "exact", head: true })
           .eq("user_id", user.id),
       ]);
+      if (profileError || answers.error || chats.error || insights.error) {
+        Alert.alert("Profile unavailable", "Some details could not be loaded. Please try again later.");
+      }
       if (profile?.name) setName(profile.name);
       else if (user.email) setName(user.email.split("@")[0]);
-      setCrossroadsCount(answers.count ?? 0);
-      setChatCount(chats.count ?? 0);
-      setInsightCount(insights.count ?? 0);
+      setCrossroadsCount(answers.count);
+      setChatCount(chats.count);
+      setInsightCount(insights.count);
     })();
   }, [user]);
 
@@ -99,6 +103,47 @@ export default function Profile() {
       { text: "Cancel", style: "cancel" },
       { text: "Sign Out", style: "destructive", onPress: () => signOut() },
     ]);
+  };
+
+  const [deleting, setDeleting] = useState(false);
+
+  const deleteAccount = async () => {
+    if (!user || deleting) return;
+    setDeleting(true);
+    let deleted = false;
+    try {
+      const { data, error } = await supabase.functions.invoke("delete-account", {
+        headers: { "x-confirm-account": user.id },
+        body: {},
+      });
+      if (error || data?.deleted !== true) throw new Error();
+      deleted = true;
+      await clearPendingJourney(user.id).catch(() => {
+        Alert.alert("Account deleted", "Could not clear a pending questionnaire on this device.");
+      });
+      const { error: logoutError } = await supabase.auth.signOut({ scope: "local" });
+      if (logoutError) throw logoutError;
+      if (router.canDismiss()) router.dismissAll();
+      router.replace("/onboarding");
+    } catch {
+      Alert.alert(
+        deleted ? "Account deleted" : "Deletion unconfirmed",
+        deleted ? "Please sign out again to clear this device." : "Please check your connection and try again."
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const confirmDeletion = () => {
+    Alert.alert(
+      "Delete your account?",
+      "This permanently deletes your profile, answers, insights, conversations and Ember’s memory. This cannot be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Delete Account", style: "destructive", onPress: deleteAccount },
+      ]
+    );
   };
 
   const stats: StatItem[] = [
@@ -150,7 +195,7 @@ export default function Profile() {
                 onPress={() => router.push(s.route)}
               >
                 <Ionicons name={s.icon} size={18} color={Colors.accent.light} />
-                <Text style={styles.statValue}>{s.value}</Text>
+                <Text style={styles.statValue}>{s.value ?? "—"}</Text>
                 <Text style={styles.statLabel}>{s.label}</Text>
               </Pressable>
             ))}
@@ -194,9 +239,15 @@ export default function Profile() {
             </Text>
           </View>
 
-          <Pressable style={styles.signOutBtn} onPress={confirmSignOut}>
+          <Pressable disabled={deleting} style={styles.signOutBtn} onPress={confirmSignOut}>
             <Ionicons name="log-out-outline" size={20} color={Colors.text.secondary} />
             <Text style={styles.signOutText}>Sign Out</Text>
+          </Pressable>
+          <Pressable style={styles.signOutBtn} disabled={deleting} onPress={confirmDeletion}>
+            <Ionicons name="trash-outline" size={20} color={Colors.accent.light} />
+            <Text style={[styles.signOutText, { color: Colors.accent.light }]}>
+              {deleting ? "Deleting…" : "Delete Account"}
+            </Text>
           </Pressable>
         </ScrollView>
       </SafeAreaView>

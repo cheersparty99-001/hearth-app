@@ -88,6 +88,7 @@ export default function RootLayout() {
           >
             <Stack.Screen name="index" />
             <Stack.Screen name="onboarding" />
+            <Stack.Screen name="reset-password" />
             <Stack.Screen name="(tabs)" />
           </Stack>
         </AuthGate>

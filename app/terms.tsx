@@ -46,7 +46,7 @@ export default function Terms() {
           </Section>
 
           <Section title="Not a substitute for professional help">
-            {"Nothing in Hearth should be taken as medical, psychological, or professional advice. Always seek a qualified professional for health concerns. If you are in crisis, contact Befrienders Malaysia at 03-7627 2929 or your local emergency services."}
+            {"Nothing in Hearth should be taken as medical, psychological, or professional advice. Always seek a qualified professional for health concerns. If you are in crisis, contact your local emergency services."}
           </Section>
 
           <Section title="Eligibility">

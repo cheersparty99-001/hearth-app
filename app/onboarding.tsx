@@ -29,6 +29,7 @@ export default function Onboarding() {
   const scrollRef = useRef<ScrollView>(null);
   const [page, setPage] = useState(0);
   const [mode, setMode] = useState<"signup" | "signin">("signup");
+  const [accepted, setAccepted] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -42,7 +43,14 @@ export default function Onboarding() {
     if (next !== page) setPage(next);
   };
 
+  const canRegister = () => {
+    if (accepted) return true;
+    Alert.alert("Before you register", "Please confirm your age and agree to the terms and privacy policy.");
+    return false;
+  };
+
   const submit = async () => {
+    if (mode === "signup" && !canRegister()) return;
     if (!email || !password) {
       Alert.alert("Missing fields", "Please enter both email and password.");
       return;
@@ -82,6 +90,7 @@ export default function Onboarding() {
   };
 
   const onSocial = async (provider: "google" | "apple") => {
+    if (!canRegister()) return;
     setSubmitting(true);
     const { error } = await signInWithProvider(provider);
     setSubmitting(false);
@@ -161,8 +170,10 @@ export default function Onboarding() {
 
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : undefined}
-          style={[styles.slide, { width }]}
+          style={{ width }}
         >
+          <ScrollView contentContainerStyle={[styles.slide, { flex: undefined, flexGrow: 1, paddingVertical: 20 }]}
+            keyboardShouldPersistTaps="handled">
           <Ionicons name="sparkles" size={72} color={Colors.accent.primary} style={{ marginBottom: 24 }} />
           <Text style={styles.slideTitle}>
             {mode === "signup" ? "Create Account" : "Welcome Back"}
@@ -192,6 +203,27 @@ export default function Onboarding() {
               style={styles.input}
             />
 
+            <View style={{ gap: 10, marginVertical: 12 }}>
+              <Text style={styles.consentText}>
+                {mode === "signin" && "For Apple or Google sign-in, confirm below. "}
+                Anthropic processes your messages and relevant profile details to help Ember reply.
+              </Text>
+              <View style={{ flexDirection: "row", gap: 18 }}>
+                <Pressable onPress={() => router.push("/terms")}>
+                  <Text style={styles.consentLink}>Terms of Service</Text>
+                </Pressable>
+                <Pressable onPress={() => router.push("/privacy")}>
+                  <Text style={styles.consentLink}>Privacy Policy</Text>
+                </Pressable>
+              </View>
+              <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: accepted }}
+                onPress={() => setAccepted(!accepted)} style={{ flexDirection: "row", gap: 10 }}>
+                <Ionicons name={accepted ? "checkbox" : "square-outline"} size={22} color={Colors.accent.light} />
+                <Text style={[styles.consentText, { flex: 1 }]}>
+                  I’m at least 13 and meet the minimum age in my country. I agree to the Terms of Service and Privacy Policy.
+                </Text>
+              </Pressable>
+            </View>
             <Pressable
               style={[styles.cta, submitting && styles.ctaDisabled]}
               onPress={submit}
@@ -248,6 +280,7 @@ export default function Onboarding() {
               </Pressable>
             )}
           </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       </ScrollView>
     </SafeAreaView>
@@ -303,6 +336,8 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   nextBtnText: { color: "#FFFFFF", fontSize: 15, fontWeight: "600", fontFamily: "DMSans_600SemiBold" },
+  consentText: { color: Colors.text.secondary, fontFamily: "DMSans_400Regular", fontSize: 14, lineHeight: 20 },
+  consentLink: { color: Colors.accent.light, fontFamily: "DMSans_500Medium", textDecorationLine: "underline" },
   form: { width: "100%", maxWidth: 360 },
   input: {
     backgroundColor: Colors.bg.card,

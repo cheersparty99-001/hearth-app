@@ -81,22 +81,21 @@ export default function Meditation() {
   const [sleepMinutes, setSleepMinutes] = useState<number | null>(null);
 
   useEffect(() => {
-    console.log("[AUDIO] mount → setAudioModeAsync");
+    if (__DEV__) console.log("[AUDIO] mount → setAudioModeAsync");
     Audio.setAudioModeAsync({
       playsInSilentModeIOS: true,
       staysActiveInBackground: true,
       shouldDuckAndroid: true,
     })
-      .then(() => console.log("[AUDIO] audio mode set OK"))
-      .catch((e) => console.log("AUDIO ERROR (setAudioMode):", e));
+      .catch((e) => { if (__DEV__) console.log("AUDIO ERROR (setAudioMode):", e); });
 
     return () => {
-      console.log("[AUDIO] unmount → cleanup");
+      if (__DEV__) console.log("[AUDIO] unmount → cleanup");
       if (intervalRef.current) clearInterval(intervalRef.current);
       if (sleepTimerRef.current) clearTimeout(sleepTimerRef.current);
       soundRef.current
         ?.unloadAsync()
-        .catch((e) => console.log("AUDIO ERROR (unmount unload):", e));
+        .catch((e) => { if (__DEV__) console.log("AUDIO ERROR (unmount unload):", e); });
     };
   }, []);
 
@@ -105,21 +104,21 @@ export default function Meditation() {
   // ended (component state would be stale inside this native callback).
   const handleStatus = (status: AVPlaybackStatus, track: Track) => {
     if (!status.isLoaded) {
-      if (status.error) console.log("AUDIO ERROR (status.error):", status.error);
+      if (__DEV__ && status.error) console.log("AUDIO ERROR (status.error):", status.error);
       return;
     }
     setPosition(status.positionMillis);
     setDuration(status.durationMillis ?? 0);
     setIsPlaying(status.isPlaying);
     if (status.didJustFinish) {
-      console.log(`[AUDIO] finished ${track.day} "${track.title}"`);
+      if (__DEV__) console.log(`[AUDIO] finished ${track.day} "${track.title}"`);
       const currentIndex = TRACKS.findIndex((t) => t.id === track.id);
       const next = TRACKS[currentIndex + 1];
       if (next) {
-        console.log(`[AUDIO] auto-advancing to ${next.day} "${next.title}"`);
+        if (__DEV__) console.log(`[AUDIO] auto-advancing to ${next.day} "${next.title}"`);
         loadAndPlay(next);
       } else {
-        console.log("[AUDIO] last track finished — stopping (no loop)");
+        if (__DEV__) console.log("[AUDIO] last track finished — stopping (no loop)");
         setIsPlaying(false);
         setPosition(0);
       }
@@ -140,7 +139,7 @@ export default function Meditation() {
           // Track-finish (and auto-advance) is handled in handleStatus.
         }
       } catch (e) {
-        console.error("Status poll error:", e);
+        if (__DEV__) console.error("Status poll error:", e);
       }
     }, 500);
   };
@@ -154,23 +153,23 @@ export default function Meditation() {
       try {
         await soundRef.current.unloadAsync();
       } catch (e) {
-        console.error("Unload error:", e);
+        if (__DEV__) console.error("Unload error:", e);
       }
       soundRef.current = null;
     }
   };
 
   const loadAndPlay = async (track: Track) => {
-    console.log(`[AUDIO] loadAndPlay START → ${track.day} "${track.title}"`);
+    if (__DEV__) console.log(`[AUDIO] loadAndPlay START → ${track.day} "${track.title}"`);
     setLoadError(null);
     setLoading(true);
     try {
-      console.log("[AUDIO] unloading previous sound (if any)...");
+      if (__DEV__) console.log("[AUDIO] unloading previous sound (if any)...");
       await unloadCurrent();
       setActiveTrack(track);
       setPosition(0);
       setDuration(0);
-      console.log(
+      if (__DEV__) console.log(
         "[AUDIO] calling createAsync (downloadFirst=FALSE, shouldPlay=true)..."
       );
       const { sound, status } = await Audio.Sound.createAsync(
@@ -179,16 +178,16 @@ export default function Meditation() {
         (st) => handleStatus(st, track),
         /* downloadFirst */ false
       );
-      console.log(
+      if (__DEV__) console.log(
         `[AUDIO] createAsync RESOLVED. isLoaded=${status.isLoaded}`,
         status
       );
       soundRef.current = sound;
       setIsPlaying(true);
       startPolling();
-      console.log("[AUDIO] polling started, sound stored");
+      if (__DEV__) console.log("[AUDIO] polling started, sound stored");
     } catch (e) {
-      console.log("AUDIO ERROR (createAsync/loadAndPlay):", e);
+      if (__DEV__) console.log("AUDIO ERROR (createAsync/loadAndPlay):", e);
       setLoadError(String(e));
     } finally {
       setLoading(false);
@@ -196,34 +195,34 @@ export default function Meditation() {
   };
 
   const togglePlay = async () => {
-    console.log("[AUDIO] togglePlay tapped");
+    if (__DEV__) console.log("[AUDIO] togglePlay tapped");
     const sound = soundRef.current;
     if (!sound) {
-      console.log("[AUDIO] togglePlay: no sound loaded");
+      if (__DEV__) console.log("[AUDIO] togglePlay: no sound loaded");
       return;
     }
     try {
       const status = await sound.getStatusAsync();
       if (!status.isLoaded) {
-        console.log("[AUDIO] togglePlay: sound not loaded yet");
+        if (__DEV__) console.log("[AUDIO] togglePlay: sound not loaded yet");
         return;
       }
       if (status.isPlaying) {
-        console.log("[AUDIO] pausing");
+        if (__DEV__) console.log("[AUDIO] pausing");
         await sound.pauseAsync();
         setIsPlaying(false);
       } else {
-        console.log("[AUDIO] resuming play");
+        if (__DEV__) console.log("[AUDIO] resuming play");
         await sound.playAsync();
         setIsPlaying(true);
       }
     } catch (e) {
-      console.log("AUDIO ERROR (togglePlay):", e);
+      if (__DEV__) console.log("AUDIO ERROR (togglePlay):", e);
     }
   };
 
   const onSelectTrack = (track: Track) => {
-    console.log(`[AUDIO] tapped ${track.day} (active=${activeTrack?.day})`);
+    if (__DEV__) console.log(`[AUDIO] tapped ${track.day} (active=${activeTrack?.day})`);
     if (activeTrack?.id === track.id) {
       // Already loaded — just reopen the full-screen player, keep playing.
       setPlayerOpen(true);
@@ -241,7 +240,7 @@ export default function Meditation() {
       await sound.setPositionAsync(ratio * duration);
       setPosition(ratio * duration);
     } catch (e) {
-      console.error("Seek error:", e);
+      if (__DEV__) console.error("Seek error:", e);
     }
   };
 
@@ -254,7 +253,7 @@ export default function Meditation() {
       await sound.setPositionAsync(target);
       setPosition(target);
     } catch (e) {
-      console.log("AUDIO ERROR (seekBy):", e);
+      if (__DEV__) console.log("AUDIO ERROR (seekBy):", e);
     }
   };
 
@@ -274,7 +273,7 @@ export default function Meditation() {
 
   const closePlayer = () => {
     // Return to the list but keep audio playing — the mini-player takes over.
-    console.log("[AUDIO] minimizing player (audio keeps playing)");
+    if (__DEV__) console.log("[AUDIO] minimizing player (audio keeps playing)");
     setPlayerOpen(false);
   };
 

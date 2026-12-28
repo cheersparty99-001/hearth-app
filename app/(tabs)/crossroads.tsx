@@ -1,5 +1,5 @@
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   View,
   Text,
@@ -23,6 +23,7 @@ import {
   WellnessDimension,
 } from "../../constants/questions";
 import { useAuth } from "../../context/AuthContext";
+import { pendingJourney, clearPendingJourney } from "../../lib/journey";
 import { supabase } from "../../lib/supabase";
 
 type MaterialName = React.ComponentProps<typeof MaterialIcons>["name"];
@@ -41,6 +42,7 @@ export default function Crossroads() {
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<number, ChoiceId>>({});
   const [submitting, setSubmitting] = useState(false);
+  const inFlight = useRef(false);
   const [saved, setSaved] = useState(false);
 
   const question = QUESTIONS[index];
@@ -58,7 +60,7 @@ export default function Crossroads() {
   };
 
   const onContinue = async () => {
-    if (!selected) return;
+    if (!selected || inFlight.current) return;
     if (!isLast) {
       setIndex((i) => i + 1);
       return;
@@ -68,38 +70,36 @@ export default function Crossroads() {
       return;
     }
 
+    inFlight.current = true;
     setSubmitting(true);
     try {
-      // Preserve raw answer history
-      const rows = QUESTIONS.map((q) => ({
-        user_id: user.id,
-        question_id: q.id,
-        choice: answers[q.id],
-      }));
-      await supabase.from("crossroads_answers").insert(rows);
-
-      // Score each wellness dimension
+      const choices = QUESTIONS.map((q) => answers[q.id]);
+      if (choices.some((choice) => !choice)) {
+        Alert.alert("Incomplete profile", "Please answer every question.");
+        return;
+      }
       const scores = { stress: 0, anxiety: 0, depression: 0, sleep: 0 };
-      rows.forEach((answer) => {
-        const dimension = DIMENSION_MAP[answer.choice as ChoiceId];
-        scores[dimension]++;
-      });
+      for (const choice of choices) {
+        scores[DIMENSION_MAP[choice]]++;
+      }
       const topDimension = (Object.entries(scores).sort(
         (a, b) => b[1] - a[1]
       )[0][0]) as WellnessDimension;
 
-      const { error: insErr } = await supabase.from("insights").insert({
-        user_id: user.id,
-        pattern_title: PROFILES[topDimension].name,
-        pattern_body: PROFILES[topDimension].description,
-        strengths: PROFILES[topDimension].strengths,
-        growth: PROFILES[topDimension].growth,
-        stress_score: scores.stress,
-        anxiety_score: scores.anxiety,
-        depression_score: scores.depression,
-        sleep_score: scores.sleep,
+      // Keep the same ID if the server committed but its response was lost.
+      const ordered = choices.join("");
+      const submissionId = await pendingJourney(user.id, ordered);
+      const profile = PROFILES[topDimension];
+      const { error } = await supabase.rpc("save_journey", {
+        p_user_id: user.id,
+        p_submission_id: submissionId,
+        p_choices: ordered,
+        p_title: profile.name,
+        p_body: profile.description,
+        p_strengths: profile.strengths,
+        p_growth: profile.growth,
       });
-      if (insErr) throw new Error(insErr.message);
+      if (error) throw error;
 
       router.push({
         pathname: "/(tabs)/insight",
@@ -112,11 +112,15 @@ export default function Crossroads() {
         },
       });
 
+      await clearPendingJourney(user.id).catch(() => {
+        Alert.alert("Profile saved", "Could not clear the saved retry on this device.");
+      });
       setIndex(0);
       setAnswers({});
-    } catch (e: any) {
-      Alert.alert("Could not save your profile", e?.message ?? String(e));
+    } catch {
+      Alert.alert("Could not confirm your profile", "Please try again with the same answers.");
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   };
@@ -126,7 +130,7 @@ export default function Crossroads() {
       <StatusBar style="light" />
       <SafeAreaView style={styles.safe} edges={["top"]}>
         <View style={styles.header}>
-          <Pressable onPress={onBack} hitSlop={10} disabled={index === 0}>
+          <Pressable onPress={onBack} hitSlop={10} disabled={index === 0 || submitting}>
             <Ionicons
               name="arrow-back"
               size={24}
@@ -179,6 +183,7 @@ export default function Crossroads() {
                 <Pressable
                   key={c.id}
                   style={[styles.choice, isSel && styles.choiceSelected]}
+                  disabled={submitting}
                   onPress={() => onSelect(c.id as ChoiceId)}
                 >
                   <View style={[styles.iconBox, isSel && styles.iconBoxSelected]}>

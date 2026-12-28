@@ -42,7 +42,7 @@ export default function Privacy() {
           </Section>
 
           <Section title="What we collect">
-            {"• Your email address and optional display name.\n• Your Wellness Profiler answers and generated profile.\n• Messages you send to Ember, our AI companion.\nWe do not collect location, contacts, or advertising identifiers."}
+            {"• Your email address and optional display name.\n• Your Wellness Profiler answers and generated profile.\n• Your conversations with Ember and the memory summaries generated from them.\nWe do not collect location, contacts, or advertising identifiers."}
           </Section>
 
           <Section title="How your data is stored">
@@ -54,11 +54,11 @@ export default function Privacy() {
           </Section>
 
           <Section title="Not a medical service">
-            {"Hearth supports self-reflection and is not therapy, diagnosis, or medical advice. If you are in crisis, contact Befrienders Malaysia at 03-7627 2929 or your local emergency services."}
+            {"Hearth supports self-reflection and is not therapy, diagnosis, or medical advice. If you are in crisis, contact your local emergency services."}
           </Section>
 
           <Section title="Your choices">
-            {`You can edit your name in the app and sign out at any time. To request access to or deletion of your data, email ${CONTACT_EMAIL}.`}
+            {`You can edit your name in the app and sign out at any time. To permanently delete your account and stored data, choose Delete Account in Profile. To request access to your data, email ${CONTACT_EMAIL}.`}
           </Section>
 
           <Section title="Children">

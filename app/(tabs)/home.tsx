@@ -28,12 +28,12 @@ export default function Home() {
   const router = useRouter();
   const { user } = useAuth();
   const [name, setName] = useState<string>("Friend");
-  const [completed, setCompleted] = useState<number>(0);
+  const [completed, setCompleted] = useState<number | null>(null);
 
   useEffect(() => {
     if (!user) return;
     (async () => {
-      const [{ data: profile }, answers] = await Promise.all([
+      const [{ data: profile, error: profileError }, answers] = await Promise.all([
         supabase
           .from("profiles")
           .select("name")
@@ -46,14 +46,18 @@ export default function Home() {
       ]);
       if (profile?.name) setName(profile.name);
       else if (user.email) setName(user.email.split("@")[0]);
-      const unique = new Set((answers.data ?? []).map((r: any) => r.question_id));
+      if (profileError || answers.error || !answers.data) {
+        setCompleted(null);
+        return;
+      }
+      const unique = new Set(answers.data.map((r: any) => r.question_id));
       setCompleted(unique.size);
     })();
   }, [user]);
 
   const greeting = greetingForHour(new Date().getHours());
   const total = QUESTIONS.length;
-  const progress = Math.min(100, (completed / total) * 100);
+  const progress = completed === null ? null : Math.min(100, (completed / total) * 100);
 
   return (
     <View style={styles.root}>
@@ -141,17 +145,17 @@ export default function Home() {
             </View>
             <View style={styles.progressLabelRow}>
               <Text style={styles.progressLabel}>
-                {completed} / {total} Questions
+                {completed === null ? "Progress unavailable" : `${completed} / ${total} Questions`}
               </Text>
               <Text style={styles.progressPct}>
-                {Math.round(progress)}%
+                {progress !== null && `${Math.round(progress)}%`}
               </Text>
             </View>
-            <View style={styles.progressBg}>
+            {progress !== null && <View style={styles.progressBg}>
               <View
                 style={[styles.progressFill, { width: `${progress}%` }]}
               />
-            </View>
+            </View>}
           </Pressable>
 
           <Text style={[styles.sectionTitle, { marginTop: 8 }]}>
