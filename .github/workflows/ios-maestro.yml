@@ -11,7 +11,7 @@ concurrency:
 jobs:
   maestro:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -36,6 +36,7 @@ jobs:
           BUILD_URL=$(cat .maestro/build-url.txt)
           [[ "$BUILD_URL" =~ ^https://expo.dev/artifacts/eas/[a-zA-Z0-9._-]+$ ]]
           curl -fsSL --retry 3 "$BUILD_URL" -o "$RUNNER_TEMP/hearth.tar.gz"
+          printf "%s  %s\n" "$(cat .maestro/candidate.sha256)" "$RUNNER_TEMP/hearth.tar.gz" | shasum -a 256 -c -
           tar -xzf "$RUNNER_TEMP/hearth.tar.gz" -C "$RUNNER_TEMP/hearth"
           app=$(find "$RUNNER_TEMP/hearth" -name '*.app' -type d | head -1)
           test -n "$app"
@@ -53,7 +54,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          maestro --device "$SIM_UDID" test --format junit --output results/report.xml --test-output-dir results/maestro .maestro
+          bash .maestro/test.sh
       - name: Collect failed screen
         if: failure() && env.SIM_UDID != ''
         run: xcrun simctl io "$SIM_UDID" screenshot results/failure.png
