@@ -1,1 +1,1 @@
-Retry with longer XCTest startup timeout
+retry onboarding and policy checks using Intel simulator
