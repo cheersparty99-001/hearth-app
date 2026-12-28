@@ -1,0 +1,18 @@
+appId: com.hearth.app
+name: Reject a recovery link without a code
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Start Your Journey"
+    timeout: 45000
+- openLink: "hearth://reset-password"
+- tapOn:
+    text: "Open"
+    optional: true
+- extendedWaitUntil:
+    visible: "This link is invalid or expired.*"
+    timeout: 20000
+- assertNotVisible: "Update password"
+- tapOn: "Return to Hearth"
+- assertVisible: "Discover Your Path"

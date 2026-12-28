@@ -5,8 +5,9 @@ set -euo pipefail
 printf 'Workflow revision %s\n' "$GITHUB_SHA" > results/versions.txt
 cat .maestro/candidate.txt >> results/versions.txt
 xcrun simctl list devices booted >> results/versions.txt
+smoke=0
 maestro --device "$SIM_UDID" test --format junit --output results/report.xml \
-  --test-output-dir "$RUNNER_TEMP/smoke-log" .maestro/01-welcome.yaml .maestro/02-terms.yaml
+  --test-output-dir "$RUNNER_TEMP/smoke-log" .maestro/01-welcome.yaml .maestro/02-terms.yaml .maestro/04-reset-link.yaml || smoke=$?
 
 test -s .maestro/fixture-url.txt
 test -s .maestro/fixture.txt
@@ -33,5 +34,5 @@ maestro --device "$SIM_UDID" test --format junit --output results/core.xml \
   -e QA_PASSWORD=fixtureplaceholderonly .maestro/03-core.yaml || status=$?
 verify=0
 python3 .maestro/fixture.py --verify > results/fixture.json || verify=$?
-printf "Maestro status: %s, fixture verification: %s\n" "$status" "$verify"
-[[ "$status" == 0 && "$verify" == 0 ]]
+printf "Onboarding: %s, lifecycle: %s, fixture verification: %s\n" "$smoke" "$status" "$verify"
+[[ "$smoke" == 0 && "$status" == 0 && "$verify" == 0 ]]
