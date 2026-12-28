@@ -1,0 +1,64 @@
+name: Hearth simulator tests
+on:
+  push:
+    branches: [qa/ios-maestro]
+    paths: [".maestro/build-url.txt", ".maestro/run.txt"]
+permissions:
+  contents: read
+concurrency:
+  group: hearth-ios-qa
+  cancel-in-progress: false
+jobs:
+  maestro:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install verified Maestro
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 https://github.com/mobile-dev-inc/Maestro/releases/download/cli-2.14.0/maestro.zip -o "$RUNNER_TEMP/maestro.zip"
+          echo "8ec4d45b57d8fe1cabac5063fba93fe8badd1b0768a01918be2c192b28b96500  $RUNNER_TEMP/maestro.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+      - name: Install the Expo simulator build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/hearth" results
+          BUILD_URL=$(cat .maestro/build-url.txt)
+          [[ "$BUILD_URL" =~ ^https://expo.dev/artifacts/eas/[a-zA-Z0-9._-]+$ ]]
+          curl -fsSL --retry 3 "$BUILD_URL" -o "$RUNNER_TEMP/hearth.tar.gz"
+          tar -xzf "$RUNNER_TEMP/hearth.tar.gz" -C "$RUNNER_TEMP/hearth"
+          app=$(find "$RUNNER_TEMP/hearth" -name '*.app' -type d | head -1)
+          test -n "$app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = com.hearth.app
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          device=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["devices"]; print(next(x["udid"] for k in sorted(d,reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone")))' "$RUNNER_TEMP/devices.json")
+          echo "SIM_UDID=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device" || xcrun simctl list devices | grep "$device" | grep Booted
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+      - name: Run Maestro
+        shell: bash
+        run: |
+          set -euo pipefail
+          maestro --device "$SIM_UDID" test --format junit --output results/report.xml --test-output-dir results/maestro .maestro
+      - name: Collect failed screen
+        if: failure() && env.SIM_UDID != ''
+        run: xcrun simctl io "$SIM_UDID" screenshot results/failure.png
+      - name: Save test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hearth-ios-results
+          path: results/
+          if-no-files-found: warn
+          retention-days: 7
