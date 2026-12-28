@@ -138,8 +138,8 @@ export default function Meditation() {
         }
         if (!status.isLoaded) return;
         setLoading(false);
-        setPosition(status.currentTime * 1000);
-        setDuration(status.duration * 1000);
+        setPosition(Number.isFinite(status.currentTime) ? status.currentTime * 1000 : 0);
+        setDuration(Number.isFinite(status.duration) ? status.duration * 1000 : 0);
         setIsPlaying(status.playing);
       });
       sound.play();
@@ -172,29 +172,27 @@ export default function Meditation() {
     }
   };
 
-  const seek = async (locationX: number) => {
+  const seekTo = async (target: number) => {
     const sound = soundRef.current;
-    if (!sound || duration <= 0 || barWidth <= 0) return;
-    const ratio = Math.max(0, Math.min(1, locationX / barWidth));
-    try {
-      await sound.seekTo(ratio * duration / 1000);
-      if (soundRef.current === sound) setPosition(ratio * duration);
-    } catch {
-      if (soundRef.current === sound) setLoadError("Could not seek.");
-    }
-  };
-
-  // Skip forward/back within the current track by a number of milliseconds.
-  const seekBy = async (deltaMs: number) => {
-    const sound = soundRef.current;
-    if (!sound) return;
-    const target = Math.max(0, Math.min(duration || 0, position + deltaMs));
+    if (!sound || loading || duration <= 0) return;
     try {
       await sound.seekTo(target / 1000);
       if (soundRef.current === sound) setPosition(target);
     } catch {
-      if (soundRef.current === sound) setLoadError("Could not seek.");
+      // A failed seek does not invalidate the loaded track.
+      if (soundRef.current === sound) Alert.alert("Could not seek", "Please try again.");
     }
+  };
+
+  const seek = (locationX: number) => {
+    if (barWidth <= 0) return;
+    const ratio = Math.max(0, Math.min(1, locationX / barWidth));
+    return seekTo(ratio * duration);
+  };
+
+  // Skip forward/back within the current track by a number of milliseconds.
+  const seekBy = (deltaMs: number) => {
+    return seekTo(Math.max(0, Math.min(duration, position + deltaMs)));
   };
 
   const prevTrack = () => {
