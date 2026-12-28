@@ -1,0 +1,26 @@
+appId: com.hearth.app
+name: Welcome, onboarding and authentication
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Start Your Journey"
+    timeout: 45000
+- tapOn: "Start Your Journey"
+- assertVisible: "Discover Your Path"
+- tapOn: "Next"
+- assertVisible: "Meet Ember"
+- tapOn: "Next"
+- assertVisible: "Email"
+- assertVisible: "Password"
+- scrollUntilVisible:
+    element: "I have an account. Sign in."
+    direction: DOWN
+    timeout: 15000
+- tapOn: "I have an account. Sign in."
+- assertVisible: "Sign In"
+- scrollUntilVisible:
+    element: "Forgot password?"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "Forgot password?"

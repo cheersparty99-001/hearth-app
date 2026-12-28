@@ -1,0 +1,29 @@
+appId: com.hearth.app
+name: Registration consent and policy links
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Start Your Journey"
+    timeout: 45000
+- tapOn: "Start Your Journey"
+- tapOn: "Skip"
+- scrollUntilVisible:
+    element: "Privacy Policy"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Privacy Policy"
+- scrollUntilVisible:
+    element: "AI processing"
+    direction: DOWN
+- tapOn: "Back"
+- tapOn: "Terms of Service"
+- scrollUntilVisible:
+    element: "Your account & content"
+    direction: DOWN
+- tapOn: "Back"
+- scrollUntilVisible:
+    element: "I’m at least 13.*"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "I’m at least 13.*"
