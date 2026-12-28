@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   View,
   Text,
   StyleSheet,
@@ -19,7 +20,8 @@ import { Colors } from "../../constants/colors";
 import { useAuth } from "../../context/AuthContext";
 import { supabase } from "../../lib/supabase";
 import {
-  chatWithEmber,
+  EmberError,
+  MAX_MESSAGE_LENGTH,
   chatWithEmberStream,
   updateMemory,
   type EmberContext,
@@ -32,6 +34,7 @@ interface Msg {
   role: "user" | "assistant";
   content: string;
   createdAt: Date;
+  failed?: boolean;
 }
 
 const WELCOME: Msg = {
@@ -153,6 +156,10 @@ export default function Chat() {
   const send = async (text: string) => {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
+    if (trimmed.length > MAX_MESSAGE_LENGTH) {
+      Alert.alert("Message too long", new EmberError(413).message);
+      return;
+    }
     setInput("");
 
     const userMsg: Msg = {
@@ -172,7 +179,7 @@ export default function Chat() {
     }
 
     const history = [...messages, userMsg]
-      .filter((m) => m.id !== "welcome")
+      .filter((m) => m.id !== "welcome" && !m.failed)
       .map((m) => ({ role: m.role, content: m.content }));
 
     // Add an empty assistant bubble that fills in as tokens stream.
@@ -189,20 +196,14 @@ export default function Chat() {
 
     try {
       let acc = "";
-      let reply: string;
-      try {
-        reply = await chatWithEmberStream(
-          history,
-          (chunk) => {
-            acc += chunk;
-            setAssistant(acc);
-          },
-          contextRef.current
-        );
-      } catch {
-        // Streaming failed — fall back to a single non-streamed reply.
-        reply = await chatWithEmber(history, contextRef.current);
-      }
+      const reply = await chatWithEmberStream(
+        history,
+        (chunk) => {
+          acc += chunk;
+          setAssistant(acc);
+        },
+        contextRef.current
+      );
       setAssistant(reply);
 
       if (user) {
@@ -234,9 +235,10 @@ export default function Chat() {
             .catch(() => undefined);
         }
       }
-    } catch (e: any) {
-      setAssistant(
-        "I'm having trouble hearing you right now. Take a breath, and try again in a moment."
+    } catch (e) {
+      const content = e instanceof EmberError ? e.message : new EmberError(503).message;
+      setMessages((m) =>
+        m.map((msg) => msg.id === assistantId ? { ...msg, content, failed: true } : msg)
       );
     } finally {
       setSending(false);

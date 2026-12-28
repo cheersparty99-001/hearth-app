@@ -50,7 +50,7 @@ export default function Privacy() {
           </Section>
 
           <Section title="AI processing">
-            {"To generate Ember's replies and your insights, the relevant text is sent to our AI provider (Anthropic) through our secure server. Your API credentials are never exposed in the app."}
+            {"Hearth calculates your wellness profile on your device. When you chat with Ember, our server sends recent messages and, when available, your name, profile and memory summary to Anthropic to generate replies. Anthropic also helps summarize recent conversations for Ember’s memory."}
           </Section>
 
           <Section title="Not a medical service">

@@ -50,10 +50,9 @@ Hearth：英文心理健康 / 自我觉察 App（iOS + Android），森林炉火
 - 查询和写入都要处理错误，不要用 `?? 0` / `?? []` 把失败吞掉，也不要「发出去就不管」（曾因表名写错，界面一直显示 0 却没有报错）。现有代码里还有几处这样的写法，见 HANDOVER P0。
 
 ## Ember（AI）
-- **System prompt 有两份，必须一致**：`supabase/functions/ember-chat/index.ts` 和 `lib/claude.ts`（降级用）。改一处就要两处一起改，并重新部署函数。
-- 部署：`supabase functions deploy ember-chat --project-ref kckynijiimoztaotkybk`（Supabase CLI 已装、已登录）。Key 存在 Supabase secret `ANTHROPIC_API_KEY`。
-- ⚠️ `lib/claude.ts` 目前还留着降级：函数**任何错误**都会改用 `EXPO_PUBLIC_ANTHROPIC_KEY` 直连 Anthropic（生产也会）。这会把 key 打进 App 包，**上线前必须删除**（HANDOVER P0）。
-- ⚠️ 函数目前只要带公开的 anon key 就能调用，没有验证登录用户、没有限流（HANDOVER P0）。
+- 提示词和 Anthropic 密钥只放服务端。客户端所有请求都要带登录凭证，不允许失败时直连。
+- 新环境先经 Edwin 批准套用 `supabase/03_ember_quota.sql`，再经批准部署 `ember-chat`。缺少额度函数时请求会返回 503。
+- 登录验证和输入限制见 `supabase/functions/ember-chat/guard.ts`。三种操作共享每账号最近 60 秒 10 次、协调世界时每天 100 次的额度。线上进度见交接档。
 - 模型 ID 会退役（2026-11 曾因旧 ID 返回 404）。遇到 `not_found_error` 先查模型 ID。
 - 免费版 Supabase 闲置会暂停，暂停后函数和数据库都连不上。
 
@@ -65,7 +64,7 @@ Hearth：英文心理健康 / 自我觉察 App（iOS + Android），森林炉火
 - 每件事做完：类型检查 → 提交 → 推送。提交格式 `feat: …` / `fix: …` / `chore: …`。
 
 ## 验证
-没有自动化测试。改完至少做两步：
+用 Node 24 跑 `node --test --test-concurrency=2 tests/*.test.mjs`。另外做两步：
 1. `NODE_OPTIONS=--max-old-space-size=3072 npx tsc --noEmit`，**看退出码**（记忆体不足崩掉时，错误行数一样是 0）。
 2. 起开发服务器，在真机 Expo Go 上看。
 

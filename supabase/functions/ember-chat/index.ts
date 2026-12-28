@@ -8,6 +8,8 @@
 //   { "type": "insight", "answers":  [...] }                                        -> JSON
 //   { "type": "memory",  "messages": [...], "previous": "..." }                      -> { summary }
 
+import { verifiedUser, consumeQuota, readInput, validInput } from "./guard.ts";
+
 const EMBER_SYSTEM_PROMPT = `
 You are Ember, a warm and grounded AI companion within the Hearth app.
 Your role is emotional support and guided self-reflection — not therapy or diagnosis.
@@ -75,8 +77,25 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
+  let body;
   try {
-    const body = await req.json();
+    const id = await verifiedUser(req);
+    if (!id) return json({ error: "Sign in required" }, 401);
+    try {
+      body = await readInput(req);
+    } catch (error) {
+      return error instanceof RangeError
+        ? json({ error: "Payload too large" }, 413)
+        : json({ error: "Invalid JSON" }, 400);
+    }
+    if (!validInput(body)) return json({ error: "Invalid request" }, 400);
+    if (!await consumeQuota(id)) return json({ error: "Usage limit reached" }, 429);
+  } catch {
+    console.error("Ember authentication or quota check unavailable");
+    return json({ error: "Service unavailable" }, 503);
+  }
+
+  try {
 
     // ---- Insight: one-shot JSON ----
     if (body.type === "insight") {
@@ -135,8 +154,8 @@ Return ONLY raw JSON, no markdown:
     });
 
     if (!upstream.ok || !upstream.body) {
-      const err = await upstream.text();
-      return json({ error: `Anthropic error ${upstream.status}: ${err}` }, 502);
+      await upstream.body?.cancel();
+      return json({ error: "Ember unavailable" }, 502);
     }
 
     const stream = new ReadableStream({
@@ -178,7 +197,7 @@ Return ONLY raw JSON, no markdown:
     return new Response(stream, {
       headers: { ...CORS, "Content-Type": "text/plain; charset=utf-8" },
     });
-  } catch (e) {
-    return json({ error: String((e as Error)?.message ?? e) }, 500);
+  } catch {
+    return json({ error: "Ember unavailable" }, 502);
   }
 });
