@@ -40,7 +40,7 @@ Hearth：英文心理健康 / 自我觉察 App（iOS + Android），森林炉火
 | `lib/config.ts` | Supabase URL + anon key（gitignore，不进 git）；`lib/config.example.ts` 是模板 |
 | `supabase/00_schema.sql` | 主表（不含 `user_memory`）+ RLS + 注册自动建 profile。用 `if not exists`，**旧表不会补新字段**，所以旧环境还要跑 01 |
 | `supabase/01_insights_scores.sql` | 给旧的 `insights` 表补分数字段（新环境跑 00 就有，可跳过） |
-| `supabase/02_user_memory.sql` | Ember 长期记忆表（见 HANDOVER：线上还没建） |
+| `supabase/02_user_memory.sql` | Ember 长期记忆表（已套用，见 HANDOVER） |
 | `supabase/03_ember_quota.sql` | 每账号额度，部署聊天函数前先套用 |
 | `supabase/04_save_journey.sql` | 问卷与画像同一事务，提交编号防重 |
 | `supabase/functions/delete-account/index.ts` | 验证登录和确认账号，删除认证用户及关联记录 |
