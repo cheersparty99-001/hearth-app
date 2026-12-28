@@ -17,6 +17,10 @@ name: Registration consent and policy links
     element: "AI processing"
     direction: DOWN
 - tapOn: "Back"
+- scrollUntilVisible:
+    element: "Terms of Service"
+    direction: DOWN
+    timeout: 15000
 - tapOn: "Terms of Service"
 - scrollUntilVisible:
     element: "Your account & content"

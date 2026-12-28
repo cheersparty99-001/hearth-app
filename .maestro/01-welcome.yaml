@@ -9,7 +9,10 @@ name: Welcome, onboarding and authentication
 - tapOn: "Start Your Journey"
 - assertVisible: "Discover Your Path"
 - tapOn: "Next"
-- assertVisible: "Meet Ember"
+- extendedWaitUntil:
+    visible: "Meet Ember"
+    timeout: 10000
+- waitForAnimationToEnd
 - tapOn: "Next"
 - assertVisible: "Email"
 - assertVisible: "Password"
