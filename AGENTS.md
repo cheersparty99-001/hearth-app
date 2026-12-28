@@ -1,3 +1,87 @@
-# Expo HAS CHANGED
+# Hearth — 开发说明（本项目规矩的唯一来源）
 
-Read the exact versioned docs at https://docs.expo.dev/versions/v56.0.0/ before writing any code.
+> 全局规矩在 `~/.codex/AGENTS.md`（Edwin 的 AI 工作守则：全中文沟通、8G 记忆体、敏感资料、交叉审计）。本档只写本项目。
+> **当前状态、待办、决策记录：`docs/HANDOVER.md`**。接手先读那份。
+
+## 项目是什么
+Hearth：英文心理健康 / 自我觉察 App（iOS + Android），森林炉火主题。
+用户流程：做 15 题健康画像 → 看画像结果 → 跟 AI 陪伴者 Ember 聊天 → 听冥想音频。
+下一阶段：用合作催眠师（已授权）的克隆声音，批量生产约 20 分钟的英文催眠音频。
+
+## 技术栈（注意版本）
+- **Expo SDK 54**（expo 54.0.x）+ React Native 0.81 + TypeScript strict。
+  查文档看 https://docs.expo.dev/versions/v54.0.0/ ，**不是最新版**。
+- **Expo Router 6**：`app/` 是 Expo Router 的文件路由，**不是 Next.js**。不要加 `"use client"`，不要套 Next.js 的规矩。
+- 样式只用 `StyleSheet`（不用 Tailwind / NativeWind）。
+- 后端：Supabase（Auth + Postgres + RLS + Edge Function），项目 ref `kckynijiimoztaotkybk`。
+- AI：Anthropic Claude，经 Supabase Edge Function `ember-chat` 代理（key 在服务端），模型 `claude-sonnet-4-6`。
+- 音频：`expo-av`（播放、后台播放）；`react-native-svg`（播放器进度环）。
+- 字体：Literata（标题）+ DM Sans（正文），在 `app/_layout.tsx` 加载，字体名形如 `Literata_700Bold`、`DMSans_400Regular`。
+
+## 目录
+| 路径 | 作用 |
+|---|---|
+| `app/_layout.tsx` | 根布局：字体、AuthProvider、AuthGate（未登录不能进 tabs） |
+| `app/index.tsx` | 启动落地页（已登录 2 秒后进首页） |
+| `app/onboarding.tsx` | 3 页引导 + 注册/登录（邮箱、忘记密码、Apple〔仅 iOS〕/ Google） |
+| `app/privacy.tsx`、`app/terms.tsx` | App 内隐私政策 / 服务条款（草稿，联系邮箱和日期是占位） |
+| `app/(tabs)/_layout.tsx` | 6 个 tab：Home / Journey(`crossroads`) / Insights(`insight`) / Ember(`chat`) / Meditate(`meditation`) / Profile |
+| `app/(tabs)/home.tsx` | 问候、画像进度（读 `crossroads_answers`）、每日一句、入口卡 |
+| `app/(tabs)/crossroads.tsx` | 15 题健康画像：本地算分（`DIMENSION_MAP`）→ 写 `crossroads_answers` + `insights` → 跳结果页 |
+| `app/(tabs)/insight.tsx` | 画像结果：原型圆图、四维分数条、strengths、growth、引用 |
+| `app/(tabs)/chat.tsx` | Ember 聊天：流式输出、危机免责、注入画像与长期记忆、每 4 轮提炼一次记忆 |
+| `app/(tabs)/meditation.tsx` | 21 首音频列表 + 全屏播放器（圆环进度、±10 秒、上下首、自动下一首、睡眠定时）+ 迷你播放器 |
+| `app/(tabs)/profile.tsx` | 改名字、统计卡跳转、设置项 |
+| `constants/questions.ts` | 15 题、`DIMENSION_MAP`（a/b/c/d → stress/anxiety/depression/sleep）、`PROFILES`、每日一句 |
+| `constants/colors.ts` | 颜色（新代码从这里取；旧页面还有不少硬编码色值） |
+| `context/AuthContext.tsx` | 登录 / 注册 / 重置密码 / OAuth |
+| `lib/supabase.ts` | Supabase client（session 存 SecureStore） |
+| `lib/claude.ts` | 调 Edge Function：`chatWithEmberStream`（`expo/fetch` 流式）、`updateMemory`、`generateInsight` |
+| `lib/config.ts` | Supabase URL + anon key（gitignore，不进 git）；`lib/config.example.ts` 是模板 |
+| `supabase/00_schema.sql` | 主表（不含 `user_memory`）+ RLS + 注册自动建 profile。用 `if not exists`，**旧表不会补新字段**，所以旧环境还要跑 01 |
+| `supabase/01_insights_scores.sql` | 给旧的 `insights` 表补分数字段（新环境跑 00 就有，可跳过） |
+| `supabase/02_user_memory.sql` | Ember 长期记忆表（见 HANDOVER：线上还没建） |
+| `supabase/functions/ember-chat/index.ts` | Edge Function（Deno）：`chat` 流式 / `insight` / `memory` |
+| `assets/audio/*.m4a` | 21 首冥想音频（AAC 64k 单声道，约 3MB 一首；原始 WAV 不进 git） |
+
+## 数据
+- 表：`profiles`、`crossroads_answers`、`insights`（含 `stress/anxiety/depression/sleep_score`）、`chat_messages`、`user_memory`。全部开 RLS，用户只能读写自己的行。
+- 改表：新写一个编号 SQL 放 `supabase/`。**套到线上之前，把整份 SQL 给 Edwin 看，他明说同意才跑。**
+- 查询和写入都要处理错误，不要用 `?? 0` / `?? []` 把失败吞掉，也不要「发出去就不管」（曾因表名写错，界面一直显示 0 却没有报错）。现有代码里还有几处这样的写法，见 HANDOVER P0。
+
+## Ember（AI）
+- **System prompt 有两份，必须一致**：`supabase/functions/ember-chat/index.ts` 和 `lib/claude.ts`（降级用）。改一处就要两处一起改，并重新部署函数。
+- 部署：`supabase functions deploy ember-chat --project-ref kckynijiimoztaotkybk`（Supabase CLI 已装、已登录）。Key 存在 Supabase secret `ANTHROPIC_API_KEY`。
+- ⚠️ `lib/claude.ts` 目前还留着降级：函数**任何错误**都会改用 `EXPO_PUBLIC_ANTHROPIC_KEY` 直连 Anthropic（生产也会）。这会把 key 打进 App 包，**上线前必须删除**（HANDOVER P0）。
+- ⚠️ 函数目前只要带公开的 anon key 就能调用，没有验证登录用户、没有限流（HANDOVER P0）。
+- 模型 ID 会退役（2026-11 曾因旧 ID 返回 404）。遇到 `not_found_error` 先查模型 ID。
+- 免费版 Supabase 闲置会暂停，暂停后函数和数据库都连不上。
+
+## 规矩
+- App 里**不用 emoji**（界面和代码注释都不用）。图标用 `@expo/vector-icons`。
+- 界面文案用英文。
+- 不用 `react-native-reanimated` 的 `entering` / `exiting` 动画（Expo Go 下曾崩溃，babel 插件已拿掉）。要动画用 React Native 自带的 `Animated`。
+- 新代码的颜色从 `constants/colors.ts` 取；字体用 `Literata_*` / `DMSans_*`。
+- 每件事做完：类型检查 → 提交 → 推送。提交格式 `feat: …` / `fix: …` / `chore: …`。
+
+## 验证
+没有自动化测试。改完至少做两步：
+1. `NODE_OPTIONS=--max-old-space-size=3072 npx tsc --noEmit`，**看退出码**（记忆体不足崩掉时，错误行数一样是 0）。
+2. 起开发服务器，在真机 Expo Go 上看。
+
+- 开发服务器：`npx expo start --clear --port 8082`。8081 常被 Edwin 的另一个项目（LK）占用。手机连不上就加 `--tunnel`。用完关掉。
+- **Expo Go 里看不到的东西**：后台播放、自定义启动图、bundle id 等原生配置，要用 EAS dev build 才能验证。
+
+## 踩过的坑
+- `node_modules` 会整个消失 → `npm ci --cache <临时目录>`（`~/.npm` 里有 root 拥有的文件，直接装会报 EACCES）。
+- `npx expo install` 不接受 `--cache`，改用环境变量：`npm_config_cache=<临时目录> npx expo install …`。
+- Supabase 项目暂停的症状：域名查不到（NXDOMAIN）、App 里 "Network request failed"。到 Supabase 控制台点恢复（Restore）。
+- brew 升级其他包后 ffmpeg 可能坏掉（x265 库链接断）→ `brew reinstall ffmpeg`。
+- ElevenLabs 克隆出来的声音会带着参考录音的底噪，后期检测停顿要先降噪，阈值按底噪自动算。
+
+## 安全
+- **不打印任何 key**：不要 `cat .env`、不要 `cat lib/config.ts`、不要打印 git remote URL（里面嵌着 GitHub token，待 Edwin 更换）。
+- 催眠师的录音是第三方个人数据：只放 `~/Documents/Hearth-Private/`，不进 git，不读进对话，只上传给已授权的 TTS 平台（ElevenLabs、Fish Audio）。
+
+## 声音克隆（下一阶段）
+研发脚本和素材在 `~/Documents/Hearth-Private/`（不在仓库里），说明见那里的 `README.md`。现状和待决策见 `docs/HANDOVER.md`。
