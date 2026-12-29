@@ -3,14 +3,15 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
+import { createChatScroll } from "../lib/chatScroll.ts";
 
-function load(path, modules) {
+function load(path, modules, globals = {}) {
   const source = readFileSync(new URL("../" + path, import.meta.url), "utf8");
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React },
   });
   const api = {};
-  runInNewContext(outputText, { exports: api, require: id => modules[id] ?? {} });
+  runInNewContext(outputText, { exports: api, require: id => modules[id] ?? {}, ...globals });
   return api;
 }
 
@@ -85,20 +86,30 @@ async function conversation() {
   const writes = [];
   const state = [];
   const effects = [];
+  const frames = new Map();
+  let frameId = 0;
+  const schedule = fn => {
+    frames.set(++frameId, fn);
+    return frameId;
+  };
+  const cancel = id => frames.delete(id);
   let index;
   let draft;
   let send;
   let quick;
+  let list;
   let onReply;
   const react = {
+    memo: component => component,
     useState(initial) {
       const key = index++;
-      if (!(key in state)) state[key] = initial;
+      if (!(key in state)) state[key] = typeof initial === "function" ? initial() : initial;
       return [state[key], next => { state[key] = typeof next === "function" ? next(state[key]) : next; }];
     },
     useRef: value => state[index++] ??= { current: value },
     useEffect: effect => effects.push(effect),
     createElement(type, props) {
+      if (type === "FlatList") list = props;
       if (props?.accessibilityLabel === "Message Ember") draft = props;
       if (props?.accessibilityLabel === "Send message") send = props.onPress;
       if (props?.key === "Reflect") quick = props.onPress;
@@ -109,12 +120,15 @@ async function conversation() {
     react: { ...react, default: react },
     "react-native": {
       Alert: { alert: (...args) => alerts.push(args) },
+      FlatList: "FlatList",
       Platform: { OS: "ios" },
       StyleSheet: { create: styles => styles },
     },
     "../../constants/colors": { Colors: { accent: {}, bg: {}, text: {} } },
     "../../context/AuthContext": { useAuth: () => ({ user: { id: "a", email: "private@example.test" } }) },
     "../../lib/consent": consent,
+    "../../lib/motion": { useReducedMotion: () => true },
+    "../../lib/chatScroll": { createChatScroll: scroll => createChatScroll(scroll, schedule, cancel) },
     "../../lib/crisis": { mentionsSelfHarm: () => false },
     "../../lib/history": {
       loadHistory: async () => ({ messages: [], turns: 3, memory: null, memoryError: false }),
@@ -123,7 +137,7 @@ async function conversation() {
       MAX_MESSAGE_LENGTH: 4000,
       chatWithEmberStream: async (_, delta, context) => {
         requests.push(context);
-        await onReply?.();
+        await onReply?.(delta);
         return "Reply";
       },
       updateMemory: async () => { requests.push("memory"); },
@@ -143,6 +157,9 @@ async function conversation() {
         },
       },
     },
+  }, {
+    requestAnimationFrame: schedule,
+    cancelAnimationFrame: cancel,
   });
   const render = () => {
     index = 0;
@@ -156,12 +173,52 @@ async function conversation() {
   render();
   return {
     consent, store, alerts, requests, writes, render,
+    frames,
+    list: () => list,
     draft: () => draft,
     send: () => send(),
     quick: () => quick(),
     onReply: fn => { onReply = fn; },
   };
 }
+
+test("typing keeps the conversation data and list callbacks stable", async () => {
+  const view = await conversation();
+  const before = view.list();
+  assert.equal(typeof before.onContentSizeChange, "function");
+  for (const text of ["H", "He", "Hello"]) {
+    view.draft().onChangeText(text);
+    view.render();
+    assert.equal(view.draft().value, text);
+    assert.equal(view.list().data, before.data);
+    assert.equal(view.list().renderItem, before.renderItem);
+    assert.equal(view.list().keyExtractor, before.keyExtractor);
+    assert.equal(view.list().onContentSizeChange, before.onContentSizeChange);
+  }
+  assert.equal(view.writes.length, 0);
+  assert.equal(view.requests.length, 0);
+  assert.equal(view.frames.size, 0);
+});
+
+test("streaming batches a burst into a single frame and cancels stale frames on completion", async () => {
+  const view = await conversation();
+  await view.consent.allowEmberSharing("a");
+  view.onReply(delta => {
+    for (let i = 0; i < 100; i++) delta("a");
+    assert.equal(view.frames.size, 1);
+    const [renderFrame] = view.frames.values();
+    view.frames.clear();
+    renderFrame();
+    view.render();
+    assert.equal(view.list().data.at(-1).content, "a".repeat(100));
+    delta("b");
+    assert.equal(view.frames.size, 1);
+  });
+  await view.quick();
+  view.render();
+  assert.equal(view.frames.size, 0);
+  assert.equal(view.list().data.at(-1).content, "Reply");
+});
 
 test("declining keeps the draft, and quick actions also require explicit consent", async () => {
   const view = await conversation();
@@ -216,6 +273,7 @@ test("Profile offers withdrawal, preserves consent on cancel and clears it on de
     },
   };
   const profile = load("app/(tabs)/profile.tsx", {
+    "../../lib/motion": { useReducedMotion: () => true },
     react: { ...react, default: react },
     "react-native": {
       Text: "Text", Pressable: "Pressable",

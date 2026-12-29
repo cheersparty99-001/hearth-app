@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import {
+  Animated,
+  Easing,
   View,
   Text,
   StyleSheet,
@@ -13,9 +15,10 @@ import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
-import Svg, { Circle } from "react-native-svg";
 import { Colors } from "../../constants/colors";
 import { createMeditationPlayback, initialPlayback, type Track } from "../../lib/meditationPlayback";
+import { progressFrame } from "../../lib/meditationProgress";
+import { useReducedMotion } from "../../lib/motion";
 
 const TRACKS: Track[] = [
   { id: 1, title: "You Can Rest Now", day: "Day 1", source: require("../../assets/audio/Day 1 今晚你可以休息了.m4a") },
@@ -44,8 +47,43 @@ const TRACKS: Track[] = [
 // Circular art dimensions
 const ART = 224;
 const STROKE = 4;
-const RING_R = (ART - STROKE) / 2; // radius of the progress ring
-const RING_C = 2 * Math.PI * RING_R;
+
+// Each fixed half of the ring reveals a rotating semicircle. The same native
+// value drives the dot, avoiding per-frame SVG stroke updates on the JS thread.
+function ProgressRing({ progress }: { progress: Animated.Value }) {
+  const rotations = useMemo(() => [
+    progress.interpolate({
+      inputRange: [0, 0.5, 1],
+      outputRange: ["0deg", "180deg", "180deg"],
+    }),
+    progress.interpolate({
+      inputRange: [0, 0.5, 1],
+      outputRange: ["0deg", "0deg", "180deg"],
+    }),
+  ], [progress]);
+  const dotRotation = useMemo(
+    () => progress.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }),
+    [progress]
+  );
+
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <View style={styles.ring} />
+      {rotations.map((rotate, index) => (
+        <View key={index} style={[styles.half, index === 0 && styles.rightHalf]}>
+          <Animated.View style={[styles.rotor, index === 0 && styles.shiftLeft, { transform: [{ rotate }] }]}>
+            <View style={[styles.half, index === 1 && styles.rightHalf]}>
+              <View style={[styles.ring, styles.arc, index === 1 && styles.shiftLeft]} />
+            </View>
+          </Animated.View>
+        </View>
+      ))}
+      <Animated.View style={[StyleSheet.absoluteFill, { transform: [{ rotate: dotRotation }] }]}>
+        <View style={styles.positionDot} />
+      </Animated.View>
+    </View>
+  );
+}
 
 function formatTime(millis: number): string {
   const totalSeconds = Math.floor(millis / 1000);
@@ -59,21 +97,88 @@ export default function Meditation() {
   const { activeTrack, isPlaying, position, duration, loading, loadError, sleepMinutes } = state;
   const [barWidth, setBarWidth] = useState(0);
   const [playerOpen, setPlayerOpen] = useState(false);
+  const [playerVisible, setPlayerVisible] = useState(false);
+  const [transition] = useState(() => new Animated.Value(0));
+  const [progress] = useState(() => new Animated.Value(0));
+  const playerOffset = useMemo(
+    () => transition.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }),
+    [transition]
+  );
+  const reducedMotion = useReducedMotion();
   const [playback] = useState(() =>
     createMeditationPlayback(TRACKS, setAudioModeAsync, createAudioPlayer, setState)
   );
   useEffect(() => playback.dispose, [playback]);
   const { load: loadAndPlay, toggle: togglePlay, setSleepTimer } = playback;
 
-  const onSelectTrack = (track: Track) => {
-    if (activeTrack?.id === track.id && !loadError) {
-      // Already loaded — just reopen the full-screen player, keep playing.
-      setPlayerOpen(true);
-    } else {
-      loadAndPlay(track);
-      setPlayerOpen(true);
+  const openPlayer = useCallback(() => {
+    setPlayerVisible(true);
+    setPlayerOpen(true);
+  }, []);
+
+  const onSelectTrack = useCallback((track: Track) => {
+    if (activeTrack?.id !== track.id || loadError) loadAndPlay(track);
+    openPlayer();
+  }, [activeTrack?.id, loadAndPlay, loadError, openPlayer]);
+
+  useLayoutEffect(() => {
+    if (reducedMotion) {
+      transition.setValue(playerOpen ? 1 : 0);
+      setPlayerVisible(playerOpen);
+      return;
     }
-  };
+    if (!playerVisible) return;
+    const animation = Animated.timing(transition, {
+      toValue: playerOpen ? 1 : 0,
+      duration: playerOpen ? 220 : 170,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    });
+    animation.start(({ finished }) => {
+      if (finished && !playerOpen) setPlayerVisible(false);
+    });
+    return () => animation.stop();
+  }, [playerOpen, playerVisible, reducedMotion, transition]);
+
+  const frame = progressFrame(position, duration, isPlaying, reducedMotion);
+  useLayoutEffect(() => {
+    // A new sample, pause or seek always supersedes the previous projection.
+    progress.setValue(frame.ratio);
+    if (!frame.milliseconds) return;
+    const animation = Animated.timing(progress, {
+      toValue: frame.target,
+      duration: frame.milliseconds,
+      easing: Easing.linear,
+      isInteraction: false,
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [frame.ratio, frame.target, frame.milliseconds, progress]);
+
+  const trackRows = useMemo(() => TRACKS.map((track) => {
+    const isActive = activeTrack?.id === track.id;
+    return (
+      <Pressable
+        key={track.id}
+        accessibilityRole="button"
+        accessibilityLabel={`${track.day}, ${track.title}`}
+        accessibilityState={{ selected: isActive }}
+        style={styles.trackRow}
+        onPress={() => onSelectTrack(track)}
+      >
+        <Text style={styles.day}>{track.day}</Text>
+        <Text style={[styles.trackTitle, isActive && styles.activeTitle]}>
+          {track.title}
+        </Text>
+        <Ionicons
+          name={isActive && isPlaying ? "pause" : "play"}
+          size={20}
+          color={isActive ? Colors.accent.light : Colors.secondary}
+        />
+      </Pressable>
+    );
+  }), [activeTrack?.id, isPlaying, onSelectTrack]);
 
   const seekTo = async (target: number) => {
     try {
@@ -137,290 +242,246 @@ export default function Meditation() {
     );
   };
 
-  const progressRatio = duration > 0 ? position / duration : 0;
   const currentIndex = activeTrack
     ? TRACKS.findIndex((t) => t.id === activeTrack.id)
     : -1;
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex >= 0 && currentIndex < TRACKS.length - 1;
 
-  // Position of the amber dot on the progress ring (starts at top, -90deg).
-  const dotAngle = (progressRatio * 360 - 90) * (Math.PI / 180);
-  const dotX = ART / 2 + RING_R * Math.cos(dotAngle);
-  const dotY = ART / 2 + RING_R * Math.sin(dotAngle);
-
-  // ---- Full-screen player ----
-  if (activeTrack && playerOpen) {
-    return (
-      <View style={styles.root}>
-        <StatusBar style="light" />
-        <SafeAreaView style={styles.safe} edges={["top"]}>
-          <View style={styles.playerTopBar}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Back to meditation list"
-              style={styles.control}
-              onPress={closePlayer}
-            >
-              <Ionicons name="arrow-back" size={24} color={Colors.text.primary} />
-            </Pressable>
-            <Text style={styles.topBarLabel}>
-              {activeTrack.day} of {TRACKS.length}
-            </Text>
-            <View style={styles.control} />
-          </View>
-
-          <ScrollView
-            contentContainerStyle={styles.playerContent}
-            showsVerticalScrollIndicator={false}
-          >
-            {/* Circular album art with progress ring */}
-            <View style={styles.artWrap}>
-              <Image
-                source={require("../../assets/images/meditation-dusk.png")}
-                style={styles.artImage}
-              />
-              <Svg width={ART} height={ART} style={StyleSheet.absoluteFill}>
-                {/* Track (background) ring */}
-                <Circle
-                  cx={ART / 2}
-                  cy={ART / 2}
-                  r={RING_R}
-                  stroke={Colors.secondaryContainer}
-                  strokeWidth={STROKE}
-                  fill="none"
-                />
-                {/* Progress arc */}
-                <Circle
-                  cx={ART / 2}
-                  cy={ART / 2}
-                  r={RING_R}
-                  stroke={Colors.accent.light}
-                  strokeWidth={STROKE}
-                  fill="none"
-                  strokeLinecap="round"
-                  strokeDasharray={RING_C}
-                  strokeDashoffset={RING_C * (1 - progressRatio)}
-                  transform={`rotate(-90 ${ART / 2} ${ART / 2})`}
-                />
-                {/* Position dot */}
-                <Circle cx={dotX} cy={dotY} r={7} fill={Colors.tertiaryFixed} />
-                <Circle cx={dotX} cy={dotY} r={4} fill={Colors.accent.light} />
-              </Svg>
-              {loading && (
-                <View style={styles.artLoading}>
-                  <ActivityIndicator size="large" color={Colors.accent.light} />
-                </View>
-              )}
-            </View>
-
-            <Text accessibilityRole="header" style={styles.playerBigTitle}>
-              {activeTrack.title}
-            </Text>
-
-            {loadError ? (
-              <Text style={styles.errorText}>
-                Could not load audio: {loadError}
-              </Text>
-            ) : null}
-
-            <Pressable
-              style={styles.progressBar}
-              accessibilityRole="adjustable"
-              accessibilityLabel="Playback position"
-              accessibilityValue={{ text: `${formatTime(position)} of ${formatTime(duration)}` }}
-              accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-              onAccessibilityAction={({ nativeEvent }) => {
-                if (nativeEvent.actionName === "increment") seekBy(10000);
-                if (nativeEvent.actionName === "decrement") seekBy(-10000);
-              }}
-              onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
-              onPress={(e) => seek(e.nativeEvent.locationX)}
-            >
-              <View style={styles.progressTrack} pointerEvents="none">
-                <View style={[styles.progressFill, { width: `${progressRatio * 100}%` }]} />
-              </View>
-            </Pressable>
-            <View style={styles.timeRow}>
-              <Text style={styles.timeText}>{formatTime(position)}</Text>
-              <Text style={styles.timeText}>{formatTime(duration)}</Text>
-            </View>
-
-            {/* Controls */}
-            <View style={styles.controls}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Back 10 seconds"
-                style={styles.control}
-                onPress={() => seekBy(-10000)}
-              >
-                <MaterialIcons name="replay-10" size={30} color={Colors.text.primary} />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Previous track"
-                onPress={prevTrack}
-                disabled={!hasPrev}
-                style={[styles.control, !hasPrev && styles.ctrlDisabled]}
-              >
-                <Ionicons name="play-skip-back" size={28} color={Colors.text.primary} />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={isPlaying ? "Pause" : "Play"}
-                accessibilityState={{ busy: loading }}
-                style={styles.playCircle}
-                onPress={togglePlay}
-              >
-                {loading ? (
-                  <ActivityIndicator color={Colors.accent.onPrimary} />
-                ) : (
-                  <Ionicons
-                    name={isPlaying ? "pause" : "play"}
-                    size={32}
-                    color={Colors.accent.onPrimary}
-                    style={isPlaying ? undefined : { marginLeft: 3 }}
-                  />
-                )}
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Next track"
-                onPress={nextTrack}
-                disabled={!hasNext}
-                style={[styles.control, !hasNext && styles.ctrlDisabled]}
-              >
-                <Ionicons name="play-skip-forward" size={28} color={Colors.text.primary} />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Forward 10 seconds"
-                style={styles.control}
-                onPress={() => seekBy(10000)}
-              >
-                <MaterialIcons name="forward-10" size={30} color={Colors.text.primary} />
-              </Pressable>
-            </View>
-
-            {/* Offline availability and sleep timer */}
-            <View style={styles.actionRow}>
-              <View style={styles.actionItem} accessible accessibilityRole="text" accessibilityLabel="Available offline">
-                <Ionicons name="checkmark-circle-outline" size={24} color={Colors.text.secondary} />
-                <Text style={styles.actionLabel}>Available offline</Text>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={sleepMinutes ? `Sleep timer, ${sleepMinutes} minutes` : "Sleep timer"}
-                style={styles.actionItem}
-                onPress={onTimer}
-              >
-                <Ionicons
-                  name="timer-outline"
-                  size={24}
-                  color={sleepMinutes ? Colors.accent.light : Colors.text.primary}
-                />
-                <Text
-                  style={[
-                    styles.actionLabel,
-                    sleepMinutes ? { color: Colors.accent.light } : null,
-                  ]}
-                >
-                  {sleepMinutes ? `${sleepMinutes} min` : "Timer"}
-                </Text>
-              </Pressable>
-            </View>
-          </ScrollView>
-        </SafeAreaView>
-      </View>
-    );
-  }
-
   // ---- Track list ----
   return (
     <View style={styles.root}>
       <StatusBar style="light" />
-      <SafeAreaView style={styles.safe} edges={["top"]}>
-        <View style={styles.headerWrap}>
-          <View style={styles.textBlock}>
-            <Text accessibilityRole="header" style={styles.title}>Forest Meditation</Text>
-            <Text style={styles.subtitle}>{TRACKS.length} guided sessions</Text>
-          </View>
-          <Image
-            source={require("../../assets/images/meditation-dusk.png")}
-            style={styles.headerImage}
-          />
-        </View>
-
-        <ScrollView
-          style={styles.safe}
-          contentContainerStyle={styles.content}
-          showsVerticalScrollIndicator={false}
-        >
-          {TRACKS.map((track) => {
-            const isActive = activeTrack?.id === track.id;
-            return (
-              <Pressable
-                key={track.id}
-                accessibilityRole="button"
-                accessibilityLabel={`${track.day}, ${track.title}`}
-                accessibilityState={{ selected: isActive }}
-                style={styles.trackRow}
-                onPress={() => onSelectTrack(track)}
-              >
-                <Text style={styles.day}>{track.day}</Text>
-                <Text style={[styles.trackTitle, isActive && styles.activeTitle]}>
-                  {track.title}
-                </Text>
-                <Ionicons
-                  name={isActive && isPlaying ? "pause" : "play"}
-                  size={20}
-                  color={isActive ? Colors.accent.light : Colors.secondary}
-                />
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      </SafeAreaView>
-
-      {activeTrack && (
-        <View style={styles.miniPlayer}>
-          <View style={styles.miniProgressTrack}>
-            <View
-              style={[styles.miniProgressFill, { width: `${progressRatio * 100}%` }]}
+      <View
+        style={styles.safe}
+        pointerEvents={playerOpen ? "none" : "auto"}
+        accessibilityElementsHidden={playerOpen}
+        importantForAccessibility={playerOpen ? "no-hide-descendants" : "auto"}
+      >
+        <SafeAreaView style={styles.safe} edges={["top"]}>
+          <View style={styles.headerWrap}>
+            <View style={styles.textBlock}>
+              <Text accessibilityRole="header" style={styles.title}>Forest Meditation</Text>
+              <Text style={styles.subtitle}>{TRACKS.length} guided sessions</Text>
+            </View>
+            <Image
+              source={require("../../assets/images/meditation-dusk.png")}
+              style={styles.headerImage}
             />
           </View>
-          <View style={styles.miniRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Open ${activeTrack.title}`}
-              style={styles.miniInfo}
-              onPress={() => setPlayerOpen(true)}
-            >
-              <Image
-                source={require("../../assets/images/meditation-dusk.png")}
-                style={styles.miniThumb}
+
+          <ScrollView
+            style={styles.safe}
+            contentContainerStyle={styles.content}
+            showsVerticalScrollIndicator={false}
+          >
+            {trackRows}
+          </ScrollView>
+        </SafeAreaView>
+
+        {activeTrack && (
+          <View style={styles.miniPlayer}>
+            <View style={styles.miniProgressTrack}>
+              <Animated.View
+                style={[styles.miniProgressFill, { transform: [{ scaleX: progress }] }]}
               />
-              <View style={styles.textBlock}>
-                <Text style={styles.miniTitle} numberOfLines={1}>
-                  {activeTrack.title}
-                </Text>
-                <Text style={styles.miniDay}>{activeTrack.day}</Text>
-              </View>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={isPlaying ? "Pause" : "Play"}
-              style={styles.control}
-              onPress={togglePlay}
-            >
-              <Ionicons
-                name={isPlaying ? "pause" : "play"}
-                size={28}
-                color={Colors.accent.light}
-              />
-            </Pressable>
+            </View>
+            <View style={styles.miniRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Open ${activeTrack.title}`}
+                style={styles.miniInfo}
+                onPress={openPlayer}
+              >
+                <Image
+                  source={require("../../assets/images/meditation-dusk.png")}
+                  style={styles.miniThumb}
+                />
+                <View style={styles.textBlock}>
+                  <Text style={styles.miniTitle} numberOfLines={1}>
+                    {activeTrack.title}
+                  </Text>
+                  <Text style={styles.miniDay}>{activeTrack.day}</Text>
+                </View>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={isPlaying ? "Pause" : "Play"}
+                style={styles.control}
+                onPress={togglePlay}
+              >
+                <Ionicons
+                  name={isPlaying ? "pause" : "play"}
+                  size={28}
+                  color={Colors.accent.light}
+                />
+              </Pressable>
+            </View>
           </View>
-        </View>
+        )}
+      </View>
+      {activeTrack && playerVisible && (
+        <Animated.View
+          pointerEvents={playerOpen ? "auto" : "none"}
+          accessibilityElementsHidden={!playerOpen}
+          importantForAccessibility={playerOpen ? "auto" : "no-hide-descendants"}
+          style={[styles.playerOverlay, {
+            opacity: transition,
+            transform: [{ translateY: playerOffset }],
+          }]}
+        >
+          <SafeAreaView style={styles.safe} edges={["top"]}>
+            <View style={styles.playerTopBar}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Back to meditation list"
+                style={styles.control}
+                onPress={closePlayer}
+              >
+                <Ionicons name="arrow-back" size={24} color={Colors.text.primary} />
+              </Pressable>
+              <Text style={styles.topBarLabel}>
+                {activeTrack.day} of {TRACKS.length}
+              </Text>
+              <View style={styles.control} />
+            </View>
+
+            <ScrollView
+              contentContainerStyle={styles.playerContent}
+              showsVerticalScrollIndicator={false}
+            >
+              {/* Circular album art with progress ring */}
+              <View style={styles.artWrap}>
+                <Image
+                  source={require("../../assets/images/meditation-dusk.png")}
+                  style={styles.artImage}
+                />
+                <ProgressRing progress={progress} />
+                {loading && (
+                  <View style={styles.artLoading}>
+                    <ActivityIndicator size="large" color={Colors.accent.light} />
+                  </View>
+                )}
+              </View>
+
+              <Text accessibilityRole="header" style={styles.playerBigTitle}>
+                {activeTrack.title}
+              </Text>
+
+              {loadError ? (
+                <Text style={styles.errorText}>
+                  Could not load audio: {loadError}
+                </Text>
+              ) : null}
+
+              <Pressable
+                style={styles.progressBar}
+                accessibilityRole="adjustable"
+                accessibilityLabel="Playback position"
+                accessibilityValue={{ text: `${formatTime(position)} of ${formatTime(duration)}` }}
+                accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+                onAccessibilityAction={({ nativeEvent }) => {
+                  if (nativeEvent.actionName === "increment") seekBy(10000);
+                  if (nativeEvent.actionName === "decrement") seekBy(-10000);
+                }}
+                onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
+                onPress={(e) => seek(e.nativeEvent.locationX)}
+              >
+                <View style={styles.progressTrack} pointerEvents="none">
+                  <Animated.View style={[styles.progressFill, { transform: [{ scaleX: progress }] }]} />
+                </View>
+              </Pressable>
+              <View style={styles.timeRow}>
+                <Text style={styles.timeText}>{formatTime(position)}</Text>
+                <Text style={styles.timeText}>{formatTime(duration)}</Text>
+              </View>
+
+              {/* Controls */}
+              <View style={styles.controls}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Back 10 seconds"
+                  style={styles.control}
+                  onPress={() => seekBy(-10000)}
+                >
+                  <MaterialIcons name="replay-10" size={30} color={Colors.text.primary} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Previous track"
+                  onPress={prevTrack}
+                  disabled={!hasPrev}
+                  style={[styles.control, !hasPrev && styles.ctrlDisabled]}
+                >
+                  <Ionicons name="play-skip-back" size={28} color={Colors.text.primary} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={isPlaying ? "Pause" : "Play"}
+                  accessibilityState={{ busy: loading }}
+                  style={styles.playCircle}
+                  onPress={togglePlay}
+                >
+                  {loading ? (
+                    <ActivityIndicator color={Colors.accent.onPrimary} />
+                  ) : (
+                    <Ionicons
+                      name={isPlaying ? "pause" : "play"}
+                      size={32}
+                      color={Colors.accent.onPrimary}
+                      style={isPlaying ? undefined : { marginLeft: 3 }}
+                    />
+                  )}
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Next track"
+                  onPress={nextTrack}
+                  disabled={!hasNext}
+                  style={[styles.control, !hasNext && styles.ctrlDisabled]}
+                >
+                  <Ionicons name="play-skip-forward" size={28} color={Colors.text.primary} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Forward 10 seconds"
+                  style={styles.control}
+                  onPress={() => seekBy(10000)}
+                >
+                  <MaterialIcons name="forward-10" size={30} color={Colors.text.primary} />
+                </Pressable>
+              </View>
+
+              {/* Offline availability and sleep timer */}
+              <View style={styles.actionRow}>
+                <View style={styles.actionItem} accessible accessibilityRole="text" accessibilityLabel="Available offline">
+                  <Ionicons name="checkmark-circle-outline" size={24} color={Colors.text.secondary} />
+                  <Text style={styles.actionLabel}>Available offline</Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={sleepMinutes ? `Sleep timer, ${sleepMinutes} minutes` : "Sleep timer"}
+                  style={styles.actionItem}
+                  onPress={onTimer}
+                >
+                  <Ionicons
+                    name="timer-outline"
+                    size={24}
+                    color={sleepMinutes ? Colors.accent.light : Colors.text.primary}
+                  />
+                  <Text
+                    style={[
+                      styles.actionLabel,
+                      sleepMinutes ? { color: Colors.accent.light } : null,
+                    ]}
+                  >
+                    {sleepMinutes ? `${sleepMinutes} min` : "Timer"}
+                  </Text>
+                </Pressable>
+              </View>
+            </ScrollView>
+          </SafeAreaView>
+        </Animated.View>
       )}
     </View>
   );
@@ -428,6 +489,7 @@ export default function Meditation() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.bg.primary },
+  playerOverlay: { ...StyleSheet.absoluteFill, backgroundColor: Colors.bg.primary },
   safe: { flex: 1 },
   headerWrap: {
     paddingHorizontal: 24,
@@ -489,6 +551,30 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   artWrap: { width: ART, height: ART, marginBottom: 20 },
+  ring: {
+    position: "absolute",
+    width: ART,
+    height: ART,
+    borderWidth: STROKE,
+    borderRadius: ART / 2,
+    borderColor: Colors.secondaryContainer,
+  },
+  arc: { borderColor: Colors.accent.light },
+  half: { position: "absolute", width: ART / 2, height: ART, overflow: "hidden" },
+  rightHalf: { left: ART / 2 },
+  rotor: { position: "absolute", width: ART, height: ART },
+  shiftLeft: { left: -ART / 2 },
+  positionDot: {
+    position: "absolute",
+    top: STROKE / 2 - 7,
+    left: ART / 2 - 7,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: Colors.accent.light,
+    borderColor: Colors.tertiaryFixed,
+    borderWidth: 3,
+  },
   artImage: {
     position: "absolute",
     top: 18,
@@ -518,11 +604,12 @@ const styles = StyleSheet.create({
     height: 4,
     backgroundColor: Colors.secondaryContainer,
     borderRadius: 2,
+    overflow: "hidden",
   },
   progressFill: {
     height: "100%",
+    transformOrigin: "left center",
     backgroundColor: Colors.accent.light,
-    borderRadius: 2,
   },
   timeRow: {
     width: "100%",
@@ -594,6 +681,7 @@ const styles = StyleSheet.create({
   },
   miniProgressFill: {
     height: "100%",
+    transformOrigin: "left center",
     backgroundColor: Colors.accent.light,
   },
   miniRow: {

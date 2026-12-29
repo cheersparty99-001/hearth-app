@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, Pressable } from "react-native";
+import { Animated, View, Text, StyleSheet, ScrollView, Pressable } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -9,6 +9,7 @@ import { PROFILES, QUESTIONS, WellnessDimension } from "../../constants/question
 import { useAuth } from "../../context/AuthContext";
 import { takeJourneyPreview } from "../../lib/journey";
 import { supabase } from "../../lib/supabase";
+import { useProgressFill } from "../../lib/motion";
 
 type Scores = {
   stress: number;
@@ -38,6 +39,27 @@ function topOf(scores: Scores): WellnessDimension {
   return (Object.entries(scores).sort((a, b) => b[1] - a[1])[0][0]) as WellnessDimension;
 }
 
+function ScoreBar({ label, score, isTop }: { label: string; score: number; isTop: boolean }) {
+  const fill = useProgressFill(score / QUESTIONS.length);
+  return (
+    <View accessible accessibilityLabel={`${label}, ${score} of ${QUESTIONS.length}`}>
+      <View style={styles.barRow}>
+        <Text style={styles.barLabel}>{label}</Text>
+        <Text style={styles.barScore}>{score} / {QUESTIONS.length}</Text>
+      </View>
+      <View style={styles.barContainer}>
+        <Animated.View
+          style={[
+            styles.barFill,
+            fill,
+            { backgroundColor: isTop ? Colors.accent.light : Colors.secondary },
+          ]}
+        />
+      </View>
+    </View>
+  );
+}
+
 export default function Insight() {
   const router = useRouter();
   const { user } = useAuth();
@@ -50,15 +72,14 @@ export default function Insight() {
 
   useFocusEffect(useCallback(() => {
     let active = true;
-    setLoadFailed(false);
-    setLoading(true);
-    setProfile(null);
     if (!userId) {
+      setProfile(null);
       setLoading(false);
       return;
     }
     const preview = takeJourneyPreview(userId);
     if (preview) {
+      setLoadFailed(false);
       const topDimension = topOf(preview);
       const p = PROFILES[topDimension];
       setProfile({
@@ -85,6 +106,7 @@ export default function Insight() {
         .maybeSingle();
       if (!active) return;
       if (error) throw error;
+      setLoadFailed(false);
       if (data) {
         const scores: Scores = {
           stress: data.stress_score ?? 0,
@@ -128,7 +150,7 @@ export default function Insight() {
     );
   }
 
-  if (loadFailed || !profile) {
+  if (!profile) {
     return (
       <View style={styles.root}>
         <StatusBar style="light" />
@@ -161,34 +183,24 @@ export default function Insight() {
           showsVerticalScrollIndicator={false}
         >
           <Text style={styles.name} accessibilityRole="header">{profile.name}</Text>
+          {loadFailed && (
+            <Pressable accessibilityRole="button" onPress={() => setAttempt(n => n + 1)}>
+              <Text style={styles.description}>Could not refresh your profile. Tap to retry.</Text>
+            </Pressable>
+          )}
           <Text style={styles.primaryArea}>Main focus: {profile.dimensionLabel}</Text>
           <Text style={styles.description}>{profile.description}</Text>
 
           <Text style={styles.sectionLabel} accessibilityRole="header">Your answers</Text>
           <View style={styles.bars}>
-            {BARS.map((bar) => {
-              const score = profile.scores[bar.key];
-              const isTop = profile.topDimension === bar.key;
-              return (
-                <View key={bar.key} accessible accessibilityLabel={`${bar.label}, ${score} of ${QUESTIONS.length}`}>
-                  <View style={styles.barRow}>
-                    <Text style={styles.barLabel}>{bar.label}</Text>
-                    <Text style={styles.barScore}>{score} / {QUESTIONS.length}</Text>
-                  </View>
-                  <View style={styles.barContainer}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        {
-                          width: `${(score / QUESTIONS.length) * 100}%`,
-                          backgroundColor: isTop ? Colors.accent.light : Colors.secondary,
-                        },
-                      ]}
-                    />
-                  </View>
-                </View>
-              );
-            })}
+            {BARS.map((bar) => (
+              <ScoreBar
+                key={bar.key}
+                label={bar.label}
+                score={profile.scores[bar.key]}
+                isTop={profile.topDimension === bar.key}
+              />
+            ))}
           </View>
 
           {profile.strengths.length > 0 && (

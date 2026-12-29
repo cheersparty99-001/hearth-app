@@ -17,6 +17,7 @@ import {
 } from "@expo-google-fonts/dm-sans";
 import { AuthProvider, useAuth } from "../context/AuthContext";
 import { Colors } from "../constants/colors";
+import { ReducedMotionContext, useMotionPreference } from "../lib/motion";
 
 SplashScreen.preventAutoHideAsync();
 
@@ -55,6 +56,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
 }
 
 export default function RootLayout() {
+  const reducedMotion = useMotionPreference();
   const [fontsLoaded, fontError] = useFonts({
     Literata_500Medium,
     Literata_600SemiBold,
@@ -76,23 +78,26 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider onLayout={onLayoutRootView}>
-      <AuthProvider>
-        <AuthGate>
-          <StatusBar style="light" />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              animation: "fade",
-              contentStyle: { backgroundColor: Colors.bg.primary },
-            }}
-          >
-            <Stack.Screen name="index" />
-            <Stack.Screen name="onboarding" />
-            <Stack.Screen name="reset-password" />
-            <Stack.Screen name="(tabs)" />
-          </Stack>
-        </AuthGate>
-      </AuthProvider>
+      <ReducedMotionContext.Provider value={reducedMotion}>
+        <AuthProvider>
+          <AuthGate>
+            <StatusBar style="light" />
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                animation: reducedMotion ? "none" : "fade",
+                animationDuration: 200,
+                contentStyle: { backgroundColor: Colors.bg.primary },
+              }}
+            >
+              <Stack.Screen name="index" />
+              <Stack.Screen name="onboarding" />
+              <Stack.Screen name="reset-password" />
+              <Stack.Screen name="(tabs)" />
+            </Stack>
+          </AuthGate>
+        </AuthProvider>
+      </ReducedMotionContext.Provider>
     </SafeAreaProvider>
   );
 }

@@ -1,5 +1,7 @@
 import { allowEmberSharing, canShareWithEmber } from "../../lib/consent";
 import { mentionsSelfHarm } from "../../lib/crisis";
+import { createChatScroll } from "../../lib/chatScroll";
+import { useReducedMotion } from "../../lib/motion";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -91,6 +93,29 @@ function renderReply(content: string) {
   return parts;
 }
 
+const MessageRow = React.memo(function MessageRow({ item }: { item: Msg }) {
+  const assistant = item.role === "assistant";
+  return (
+    <View style={assistant ? styles.emberRow : styles.userRow}>
+      {item.content === "" ? (
+        <ActivityIndicator accessibilityLabel="Ember is replying" color={Colors.secondary} />
+      ) : (
+        <>
+          <Text selectable style={styles.bubbleText}>
+            {assistant ? renderReply(item.content) : item.content}
+          </Text>
+          {item.id !== "welcome" && (
+            <Text style={styles.timestamp}>{formatTime(item.createdAt)}</Text>
+          )}
+        </>
+      )}
+    </View>
+  );
+});
+
+const renderItem = ({ item }: { item: Msg }) => <MessageRow item={item} />;
+const messageKey = (item: Msg) => item.id;
+
 export default function Chat() {
   const { user } = useAuth();
   return user ? <Conversation key={user.id} userId={user.id} email={user.email} /> : null;
@@ -106,6 +131,12 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const listRef = useRef<FlatList<Msg>>(null);
+  const reducedMotion = useReducedMotion();
+  const reduceMotionRef = useRef(reducedMotion);
+  const [scroll] = useState(() => createChatScroll(animated => {
+    listRef.current?.scrollToEnd({ animated: animated && !reduceMotionRef.current });
+  }));
+  const replyFrame = useRef<number | undefined>(undefined);
 
   // Per-user context Ember is given each turn (name + wellness profile + memory)
   const contextRef = useRef<EmberContext>({});
@@ -177,12 +208,13 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
   }, [userId, email, loadAttempt]);
 
   useEffect(() => {
-    const t = setTimeout(
-      () => listRef.current?.scrollToEnd({ animated: true }),
-      100
-    );
-    return () => clearTimeout(t);
-  }, [messages]);
+    reduceMotionRef.current = reducedMotion;
+  }, [reducedMotion]);
+
+  useEffect(() => () => {
+    scroll.cancelPending();
+    if (replyFrame.current !== undefined) cancelAnimationFrame(replyFrame.current);
+  }, [scroll]);
 
   const send = async (text: string, approved = false) => {
     const trimmed = text.trim();
@@ -250,6 +282,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       return;
     }
     setInput("");
+    scroll.sent();
     setMessages((m) => [...m, userMsg]);
 
     const history = [...messages, userMsg]
@@ -275,7 +308,11 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
         history,
         (chunk) => {
           acc += chunk;
-          setAssistant(acc);
+          if (!active.current || replyFrame.current !== undefined) return;
+          replyFrame.current = requestAnimationFrame(() => {
+            replyFrame.current = undefined;
+            if (active.current) setAssistant(acc);
+          });
         },
         contextRef.current,
         userId
@@ -328,29 +365,13 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
         m.map((msg) => msg.id === assistantId ? { ...msg, content, failed: true } : msg)
       );
     } finally {
+      if (replyFrame.current !== undefined) {
+        cancelAnimationFrame(replyFrame.current);
+        replyFrame.current = undefined;
+      }
       busy.current = false;
       setSending(false);
     }
-  };
-
-  const renderItem = ({ item }: { item: Msg }) => {
-    const assistant = item.role === "assistant";
-    return (
-      <View style={assistant ? styles.emberRow : styles.userRow}>
-        {item.content === "" ? (
-          <ActivityIndicator accessibilityLabel="Ember is replying" color={Colors.secondary} />
-        ) : (
-          <>
-            <Text selectable style={styles.bubbleText}>
-              {assistant ? renderReply(item.content) : item.content}
-            </Text>
-            {item.id !== "welcome" && (
-              <Text style={styles.timestamp}>{formatTime(item.createdAt)}</Text>
-            )}
-          </>
-        )}
-      </View>
-    );
   };
 
   const disabled = loading || sending;
@@ -388,9 +409,17 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
             <FlatList
               ref={listRef}
               data={messages}
-              keyExtractor={(m) => m.id}
+              keyExtractor={messageKey}
               contentContainerStyle={styles.list}
               renderItem={renderItem}
+              onLayout={scroll.layoutChanged}
+              onContentSizeChange={scroll.layoutChanged}
+              onScrollBeginDrag={scroll.beginDrag}
+              onScroll={scroll.onScroll}
+              onScrollEndDrag={scroll.endDrag}
+              onMomentumScrollBegin={scroll.beginMomentum}
+              onMomentumScrollEnd={scroll.endMomentum}
+              scrollEventThrottle={16}
               keyboardShouldPersistTaps="handled"
             />
           )}

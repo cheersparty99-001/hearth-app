@@ -23,6 +23,7 @@ function screen(path, auth) {
     createContext: () => ({ Provider: "Provider" }),
     useMemo: fn => fn(),
     useEffect: fn => effects.push(fn),
+    useLayoutEffect() {},
     useCallback: fn => fn,
     useRef: value => state[index++] ??= { current: value },
     useState: initial => {
@@ -46,7 +47,7 @@ function screen(path, auth) {
     react: { ...react, default: react },
     "react-native": {
       Text: "Text", TextInput: "TextInput", Pressable: "Pressable",
-      Dimensions: { get: () => ({ width: 400 }) }, Platform: { OS: "ios" },
+      useWindowDimensions: () => ({ width: 400 }), Platform: { OS: "ios" },
       StyleSheet: { create: styles => styles },
       Alert: { alert: (...args) => alerts.push(args) },
     },
@@ -57,9 +58,14 @@ function screen(path, auth) {
     "../lib/recovery": { exchangeRecovery: async () => "temporary", updateRecoveredPassword: auth.update },
     "expo-router": {
       useFocusEffect() {}, useLocalSearchParams: () => ({ mode: "signin" }),
-      useRouter: () => ({ replace: route => routes.push(route) }),
+      useRouter: () => ({
+        replace: route => routes.push(route),
+        push: route => routes.push(route),
+      }),
     },
     "../context/AuthContext": { useAuth: () => auth },
+    "../lib/motion": { useReducedMotion: () => true },
+    "../../lib/motion": { useReducedMotion: () => true },
     "../../context/AuthContext": { useAuth: () => auth },
     "../../lib/supabase": { supabase: { from: () => ({ upsert: auth.save }) } },
     "../constants/colors": { Colors: { accent: {}, bg: {}, text: {} } },
@@ -76,6 +82,13 @@ function screen(path, auth) {
   render();
   return { render, buttons, fields, alerts, routes, effects };
 }
+
+test("a signed-in launch enters Home without a timer or duplicate navigation", () => {
+  const view = screen("app/index.tsx", { session: { user: { id: "member" } }, loading: false });
+  view.effects[0]();
+  view.buttons.get("Continue").onPress();
+  assert.deepEqual(view.routes, ["/(tabs)/home"]);
+});
 
 test("a failed initial session read releases the loading screen", async () => {
   const view = screen("context/AuthContext.tsx", {
@@ -156,6 +169,8 @@ test("cancelling a provider leaves the user on the form and permits a retry", as
   const view = screen("app/onboarding.tsx", {
     signInWithProvider: async () => { calls++; return { error: null }; },
   });
+  assert.equal(view.buttons.has("Next"), false);
+  assert.equal(view.buttons.has("Skip"), false);
   view.buttons.get("consent").onPress();
   view.render();
   const press = view.buttons.get("Continue with Apple").onPress;

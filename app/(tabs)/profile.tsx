@@ -18,6 +18,7 @@ import { useAuth } from "../../context/AuthContext";
 import { clearEmberSharing } from "../../lib/consent";
 import { clearPendingJourney } from "../../lib/journey";
 import { supabase } from "../../lib/supabase";
+import { useReducedMotion } from "../../lib/motion";
 
 type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -30,7 +31,10 @@ type StatItem = {
 export default function Profile() {
   const router = useRouter();
   const { user, signOut } = useAuth();
-  const [name, setName] = useState<string>("Friend");
+  const reducedMotion = useReducedMotion();
+  const userId = user?.id;
+  const fallbackName = user?.email?.split("@")[0] || "Friend";
+  const [name, setName] = useState(fallbackName);
   const [crossroadsCount, setCrossroadsCount] = useState<number | null>(null);
   const [chatCount, setChatCount] = useState<number | null>(null);
   const [insightCount, setInsightCount] = useState<number | null>(null);
@@ -44,43 +48,36 @@ export default function Profile() {
   const [attempt, setAttempt] = useState(0);
 
   useFocusEffect(useCallback(() => {
-    if (!user) return;
+    if (!userId) return;
     let active = true;
-    setLoadFailed(false);
-    setName(user.email?.split("@")[0] || "Friend");
-    setCrossroadsCount(null);
-    setChatCount(null);
-    setInsightCount(null);
     (async () => {
       const [{ data: profile, error: profileError }, answers, chats, insights] = await Promise.all([
-        supabase.from("profiles").select("name").eq("id", user.id).maybeSingle(),
+        supabase.from("profiles").select("name").eq("id", userId).maybeSingle(),
         supabase
           .from("crossroads_answers")
           .select("question_id", { count: "exact", head: true })
-          .eq("user_id", user.id),
+          .eq("user_id", userId),
         supabase
           .from("chat_messages")
           .select("id", { count: "exact", head: true })
-          .eq("user_id", user.id),
+          .eq("user_id", userId),
         supabase
           .from("insights")
           .select("id", { count: "exact", head: true })
-          .eq("user_id", user.id),
+          .eq("user_id", userId),
       ]);
       if (!active) return;
-      if (profileError || answers.error || chats.error || insights.error ||
-        answers.count === null || chats.count === null || insights.count === null) {
-        setLoadFailed(true);
-      }
-      if (profile?.name) setName(profile.name);
-      setCrossroadsCount(answers.error ? null : answers.count);
-      setChatCount(chats.error ? null : chats.count);
-      setInsightCount(insights.error ? null : insights.count);
+      setLoadFailed(!!profileError || !!answers.error || !!chats.error || !!insights.error ||
+        answers.count === null || chats.count === null || insights.count === null);
+      if (!profileError) setName(profile?.name || fallbackName);
+      if (!answers.error && answers.count !== null) setCrossroadsCount(answers.count);
+      if (!chats.error && chats.count !== null) setChatCount(chats.count);
+      if (!insights.error && insights.count !== null) setInsightCount(insights.count);
     })().catch(() => {
       if (active) setLoadFailed(true);
     });
     return () => { active = false; };
-  }, [user, attempt]));
+  }, [userId, fallbackName, attempt]));
 
   const openEditName = () => {
     setDraftName(name);
@@ -294,7 +291,7 @@ export default function Profile() {
       </SafeAreaView>
 
       {/* Edit name modal */}
-      <Modal visible={editing} transparent animationType="fade" onRequestClose={() => { if (!saving) setEditing(false); }}>
+      <Modal visible={editing} transparent animationType={reducedMotion ? "none" : "fade"} onRequestClose={() => { if (!saving) setEditing(false); }}>
         <Pressable style={styles.modalBackdrop} disabled={saving} onPress={() => setEditing(false)}>
           <Pressable style={styles.modalCard} onPress={() => {}}>
             <Text style={styles.modalTitle}>Your name</Text>

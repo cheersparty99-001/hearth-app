@@ -6,6 +6,7 @@ import {
   ScrollView,
   Pressable,
   Image,
+  Animated,
 } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
@@ -15,6 +16,7 @@ import { Colors } from "../../constants/colors";
 import { QUESTIONS, DAILY_REFLECTION } from "../../constants/questions";
 import { useAuth } from "../../context/AuthContext";
 import { supabase } from "../../lib/supabase";
+import { useProgressFill } from "../../lib/motion";
 
 function greetingForHour(h: number): string {
   if (h < 12) return "morning";
@@ -25,6 +27,8 @@ function greetingForHour(h: number): string {
 export default function Home() {
   const router = useRouter();
   const { user } = useAuth();
+  const userId = user?.id;
+  const emailPrefix = user?.email?.split("@")[0];
   const [name, setName] = useState("");
   const [completed, setCompleted] = useState<number | null>(null);
 
@@ -32,28 +36,24 @@ export default function Home() {
   const [attempt, setAttempt] = useState(0);
 
   useFocusEffect(useCallback(() => {
-    if (!user) return;
+    if (!userId) return;
     let active = true;
-    setLoadFailed(false);
-    setName("");
-    setCompleted(null);
     (async () => {
       const [{ data: profile, error: profileError }, answers] = await Promise.all([
         supabase
           .from("profiles")
           .select("name")
-          .eq("id", user.id)
+          .eq("id", userId)
           .maybeSingle(),
         supabase
           .from("crossroads_answers")
           .select("question_id")
-          .eq("user_id", user.id),
+          .eq("user_id", userId),
       ]);
       if (!active) return;
       const displayName = profile?.name?.trim();
-      const emailPrefix = user.email?.split("@")[0];
-      if (displayName && displayName !== emailPrefix) setName(displayName);
-      if (profileError || answers.error || !answers.data) setLoadFailed(true);
+      if (!profileError) setName(displayName && displayName !== emailPrefix ? displayName : "");
+      setLoadFailed(!!profileError || !!answers.error || !answers.data);
       if (answers.error || !answers.data) return;
       const unique = new Set(answers.data.map((r) => r.question_id));
       setCompleted(unique.size);
@@ -61,11 +61,11 @@ export default function Home() {
       if (active) setLoadFailed(true);
     });
     return () => { active = false; };
-  }, [user, attempt]));
+  }, [userId, emailPrefix, attempt]));
 
   const greeting = greetingForHour(new Date().getHours());
   const total = QUESTIONS.length;
-  const progress = completed === null ? null : Math.min(100, (completed / total) * 100);
+  const fill = useProgressFill(Math.min(1, (completed ?? 0) / total));
 
   return (
     <View style={styles.root}>
@@ -115,9 +115,9 @@ export default function Home() {
                   ? (loadFailed ? "Progress unavailable" : "Loading progress…")
                   : `${completed} of ${total} questions answered`}
               </Text>
-              {progress !== null && (
+              {completed !== null && (
                 <View style={styles.track}>
-                  <View style={[styles.fill, { width: `${progress}%` }]} />
+                  <Animated.View style={[styles.fill, fill]} />
                 </View>
               )}
             </View>

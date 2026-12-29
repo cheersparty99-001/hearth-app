@@ -7,7 +7,8 @@ import {
   Pressable,
   TextInput,
   Image,
-  Dimensions,
+  useWindowDimensions,
+  Keyboard,
   Alert,
   NativeSyntheticEvent,
   NativeScrollEvent,
@@ -21,17 +22,18 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Colors } from "../constants/colors";
 import { useAuth } from "../context/AuthContext";
-
-const { width } = Dimensions.get("window");
+import { useReducedMotion } from "../lib/motion";
 
 export default function Onboarding() {
   const router = useRouter();
+  const { width } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
   const { mode: initialMode } = useLocalSearchParams<{ mode?: string }>();
   const directSignIn = initialMode === "signin";
   const { signIn, signUp, resetPassword, signInWithProvider } = useAuth();
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [page, setPage] = useState(directSignIn ? 2 : 0);
-  const initialOffset = useRef({ x: directSignIn ? 2 * width : 0, y: 0 }).current;
+  const previousWidth = useRef(width);
   const [mode, setMode] = useState<"signup" | "signin">(directSignIn ? "signin" : "signup");
   const [accepted, setAccepted] = useState(false);
   const [email, setEmail] = useState("");
@@ -40,12 +42,22 @@ export default function Onboarding() {
   const inFlight = useRef(false);
   const [sendingReset, setSendingReset] = useState(false);
 
+  React.useLayoutEffect(() => {
+    if (!directSignIn && previousWidth.current !== width) {
+      scrollRef.current?.scrollTo({ x: page * width, animated: false });
+    }
+    previousWidth.current = width;
+  }, [directSignIn, page, width]);
+
   const goTo = (idx: number) => {
-    scrollRef.current?.scrollTo({ x: idx * width, animated: true });
+    if (idx === page || inFlight.current) return;
+    if (page === 2) Keyboard.dismiss();
+    scrollRef.current?.scrollTo({ x: idx * width, animated: !reducedMotion });
+    if (reducedMotion) setPage(idx);
   };
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const next = Math.round(e.nativeEvent.contentOffset.x / width);
+    const next = Math.max(0, Math.min(2, Math.round(e.nativeEvent.contentOffset.x / width)));
     if (next !== page) setPage(next);
   };
 
@@ -148,8 +160,12 @@ export default function Onboarding() {
             accessibilityRole="button"
             accessibilityLabel="Back"
             onPress={() => {
-              if (directSignIn && router.canGoBack()) router.back();
-              else goTo(1);
+              if (inFlight.current) return;
+              if (directSignIn) {
+                Keyboard.dismiss();
+                if (router.canGoBack()) router.back();
+                else router.replace("/");
+              } else goTo(1);
             }}
             style={styles.link}
           >
@@ -173,41 +189,46 @@ export default function Onboarding() {
         ref={scrollRef}
         horizontal
         pagingEnabled
-        contentOffset={initialOffset}
+        scrollEnabled={!directSignIn && !submitting && !sendingReset}
+        keyboardDismissMode="on-drag"
         showsHorizontalScrollIndicator={false}
-        onScroll={onScroll}
+        onScroll={directSignIn ? undefined : onScroll}
         scrollEventThrottle={16}
         keyboardShouldPersistTaps="handled"
       >
-        <View style={[styles.slide, { width }]}>
-          <Image
-            source={require("../assets/images/crossroads-forest.png")}
-            style={styles.slideImage}
-            resizeMode="cover"
-          />
-          <Text accessibilityRole="header" style={styles.slideTitle}>Your check-in</Text>
-          <Text style={styles.slideBody}>
-            Answer 15 questions to see how stress, worry, mood and sleep affect your day.
-          </Text>
-          <Pressable accessibilityRole="button" style={styles.cta} onPress={() => goTo(1)}>
-            <Text style={styles.ctaText}>Next</Text>
-          </Pressable>
-        </View>
+        {!directSignIn && (
+          <>
+            <View style={[styles.slide, { width }]}>
+              <Image
+                source={require("../assets/images/crossroads-forest.png")}
+                style={styles.slideImage}
+                resizeMode="cover"
+              />
+              <Text accessibilityRole="header" style={styles.slideTitle}>Your check-in</Text>
+              <Text style={styles.slideBody}>
+                Answer 15 questions to see how stress, worry, mood and sleep affect your day.
+              </Text>
+              <Pressable accessibilityRole="button" style={styles.cta} onPress={() => goTo(1)}>
+                <Text style={styles.ctaText}>Next</Text>
+              </Pressable>
+            </View>
 
-        <View style={[styles.slide, { width }]}>
-          <Image
-            source={require("../assets/images/home-hero.png")}
-            style={styles.slideImage}
-            resizeMode="cover"
-          />
-          <Text accessibilityRole="header" style={styles.slideTitle}>Meet Ember</Text>
-          <Text style={styles.slideBody}>
-            Talk through what’s on your mind with Ember, your AI companion, or choose a guided meditation.
-          </Text>
-          <Pressable accessibilityRole="button" style={styles.cta} onPress={() => goTo(2)}>
-            <Text style={styles.ctaText}>Next</Text>
-          </Pressable>
-        </View>
+            <View style={[styles.slide, { width }]}>
+              <Image
+                source={require("../assets/images/home-hero.png")}
+                style={styles.slideImage}
+                resizeMode="cover"
+              />
+              <Text accessibilityRole="header" style={styles.slideTitle}>Meet Ember</Text>
+              <Text style={styles.slideBody}>
+                Talk through what’s on your mind with Ember, your AI companion, or choose a guided meditation.
+              </Text>
+              <Pressable accessibilityRole="button" style={styles.cta} onPress={() => goTo(2)}>
+                <Text style={styles.ctaText}>Next</Text>
+              </Pressable>
+            </View>
+          </>
+        )}
 
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : undefined}
@@ -216,6 +237,7 @@ export default function Onboarding() {
           <ScrollView
             contentContainerStyle={styles.authContent}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode={Platform.OS === "ios" && !reducedMotion ? "interactive" : "on-drag"}
           >
             <Text accessibilityRole="header" style={styles.slideTitle}>
               {mode === "signup" ? "Create account" : "Sign in"}

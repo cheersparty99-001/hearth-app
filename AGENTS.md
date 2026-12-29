@@ -15,14 +15,14 @@ Hearth：英文心理健康 / 自我觉察 App（iOS + Android），森林炉火
 - 样式只用 `StyleSheet`（不用 Tailwind / NativeWind）。
 - 后端：Supabase（Auth + Postgres + RLS + Edge Function），项目 ref `kckynijiimoztaotkybk`。
 - AI：Anthropic Claude，经 Supabase Edge Function `ember-chat` 代理（key 在服务端），模型 `claude-sonnet-4-6`。
-- 音频：`expo-audio`（播放、后台播放、锁屏控制）；`react-native-svg`（播放器进度环）。
+- 音频：`expo-audio`（播放、后台播放、锁屏控制）；播放器进度环使用 React Native 的 `Animated` 原生驱动。
 - 字体：Literata（标题）+ DM Sans（正文），在 `app/_layout.tsx` 加载，字体名形如 `Literata_700Bold`、`DMSans_400Regular`。
 
 ## 目录
 | 路径 | 作用 |
 |---|---|
 | `app/_layout.tsx` | 根布局：字体、AuthProvider、AuthGate（未登录不能进 tabs） |
-| `app/index.tsx` | 启动落地页（已登录 2 秒后进首页） |
+| `app/index.tsx` | 欢迎页（确认已有登录会话后直接进入首页） |
 | `app/onboarding.tsx` | 3 页引导 + 注册/登录（邮箱、忘记密码、Apple〔仅 iOS〕/ Google） |
 | `app/privacy.tsx`、`app/terms.tsx` | App 内隐私政策 / 服务条款（草稿，联系邮箱和日期是占位） |
 | `app/(tabs)/_layout.tsx` | 6 个 tab：Home / Journey(`crossroads`) / Insights(`insight`) / Ember(`chat`) / Meditate(`meditation`) / Profile |
@@ -32,6 +32,7 @@ Hearth：英文心理健康 / 自我觉察 App（iOS + Android），森林炉火
 | `app/(tabs)/chat.tsx` | Ember 聊天：流式输出、危机免责、注入画像与长期记忆、每 4 轮提炼一次记忆 |
 | `app/(tabs)/meditation.tsx` | 21 首音频列表 + 全屏播放器（圆环进度、±10 秒、上下首、自动下一首、睡眠定时）+ 迷你播放器 |
 | `lib/meditationPlayback.ts` | 播放器生命周期、锁屏控件、切换曲目与睡眠定时 |
+| `lib/motion.ts` | 统一监听系统减弱动态效果设置，提供页面共享的偏好和进度动画 |
 | `app/(tabs)/profile.tsx` | 改名字、统计卡跳转、设置项 |
 | `constants/questions.ts` | 15 题、`DIMENSION_MAP`（a/b/c/d → stress/anxiety/depression/sleep）、`PROFILES`、每日一句 |
 | `constants/colors.ts` | 颜色（新代码从这里取；旧页面还有不少硬编码色值） |
@@ -64,7 +65,7 @@ Hearth：英文心理健康 / 自我觉察 App（iOS + Android），森林炉火
 ## 规矩
 - App 里**不用 emoji**（界面和代码注释都不用）。图标用 `@expo/vector-icons`。
 - 界面文案用英文。
-- 不用 `react-native-reanimated` 的 `entering` / `exiting` 动画（Expo Go 下曾崩溃，babel 插件已拿掉）。要动画用 React Native 自带的 `Animated`。
+- 页面切换用原生导航动画，进度和问卷过渡用 React Native 的 `Animated` 原生驱动。通过 `useReducedMotion()` 遵循系统设置，减弱动态效果开启时直接显示最终状态。避免 `react-native-reanimated` 的 `entering` / `exiting` 动画（Expo Go 下曾崩溃，babel 插件已拿掉）。
 - 新代码的颜色从 `constants/colors.ts` 取；字体用 `Literata_*` / `DMSans_*`。
 - 每件事做完：类型检查 → 提交 → 推送。提交格式 `feat: …` / `fix: …` / `chore: …`。
 

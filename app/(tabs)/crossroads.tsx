@@ -8,6 +8,8 @@ import {
   Pressable,
   Alert,
   ActivityIndicator,
+  Animated,
+  Easing,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -23,6 +25,7 @@ import {
 import { useAuth } from "../../context/AuthContext";
 import { pendingJourney, clearPendingJourney, setJourneyPreview } from "../../lib/journey";
 import { supabase } from "../../lib/supabase";
+import { useProgressFill, useReducedMotion } from "../../lib/motion";
 
 export default function Crossroads() {
   const router = useRouter();
@@ -43,19 +46,46 @@ export default function Crossroads() {
   const isLast = index === QUESTIONS.length - 1;
   const total = QUESTIONS.length;
   const progress = (index + 1) / total;
+  const fill = useProgressFill(progress);
+  const reducedMotion = useReducedMotion();
+  const previousIndex = useRef(index);
+  const [entrance] = useState(() => new Animated.Value(1));
+  const [direction, setDirection] = useState(1);
+
+  useLayoutEffect(() => {
+    const prior = previousIndex.current;
+    previousIndex.current = index;
+    if (reducedMotion || prior === index) {
+      entrance.setValue(1);
+      return;
+    }
+    entrance.setValue(0);
+    const animation = Animated.timing(entrance, {
+      toValue: 1,
+      duration: 180,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+      isInteraction: false,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [entrance, index, reducedMotion]);
 
   const onSelect = (choice: ChoiceId) => {
     setAnswers((a) => ({ ...a, [question.id]: choice }));
   };
 
   const onBack = () => {
-    if (index > 0) setIndex((i) => i - 1);
+    if (index === 0 || inFlight.current) return;
+    setDirection(-1);
+    setIndex(index - 1);
   };
 
   const onContinue = async () => {
     if (!selected || inFlight.current) return;
     if (!isLast) {
-      setIndex((i) => i + 1);
+      setDirection(1);
+      setIndex(index + 1);
       return;
     }
     if (!user) {
@@ -146,7 +176,7 @@ export default function Crossroads() {
             accessibilityValue={{ min: 0, now: index + 1, max: total }}
             style={styles.progressTrack}
           >
-            <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
+            <Animated.View style={[styles.progressFill, fill]} />
           </View>
         </View>
 
@@ -155,38 +185,47 @@ export default function Crossroads() {
           style={styles.scroll}
           contentContainerStyle={styles.content}
         >
-          <Text accessibilityRole="header" style={styles.scenario}>{question.scenario}</Text>
+          <Animated.View
+            style={{
+              opacity: entrance,
+              transform: [{
+                translateX: entrance.interpolate({ inputRange: [0, 1], outputRange: [direction * 12, 0] }),
+              }],
+            }}
+          >
+            <Text accessibilityRole="header" style={styles.scenario}>{question.scenario}</Text>
 
-          <View style={styles.choices}>
-            {question.choices.map((c) => {
-              const isSel = selected === c.id;
-              return (
-                <Pressable
-                  key={c.id}
-                  accessibilityRole="radio"
-                  accessibilityLabel={c.title}
-                  accessibilityState={{ checked: isSel, disabled: submitting }}
-                  style={[styles.choice, isSel && styles.choiceSelected]}
-                  disabled={submitting}
-                  onPress={() => onSelect(c.id as ChoiceId)}
-                >
-                  <MaterialIcons
-                    name={isSel ? "radio-button-checked" : "radio-button-unchecked"}
-                    size={22}
-                    color={isSel ? Colors.accent.light : Colors.text.muted}
-                  />
-                  <Text
-                    style={[
-                      styles.choiceText,
-                      isSel && styles.choiceTextSelected,
-                    ]}
+            <View style={styles.choices}>
+              {question.choices.map((c) => {
+                const isSel = selected === c.id;
+                return (
+                  <Pressable
+                    key={c.id}
+                    accessibilityRole="radio"
+                    accessibilityLabel={c.title}
+                    accessibilityState={{ checked: isSel, disabled: submitting }}
+                    style={[styles.choice, isSel && styles.choiceSelected]}
+                    disabled={submitting}
+                    onPress={() => onSelect(c.id as ChoiceId)}
                   >
-                    {c.title}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+                    <MaterialIcons
+                      name={isSel ? "radio-button-checked" : "radio-button-unchecked"}
+                      size={22}
+                      color={isSel ? Colors.accent.light : Colors.text.muted}
+                    />
+                    <Text
+                      style={[
+                        styles.choiceText,
+                        isSel && styles.choiceTextSelected,
+                      ]}
+                    >
+                      {c.title}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </Animated.View>
         </ScrollView>
 
         <View style={styles.ctaWrap}>
@@ -239,7 +278,6 @@ const styles = StyleSheet.create({
   },
   progressFill: {
     height: "100%",
-    borderRadius: 2,
     backgroundColor: Colors.secondary,
   },
   scroll: { flex: 1 },

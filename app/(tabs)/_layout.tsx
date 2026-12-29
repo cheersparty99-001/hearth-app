@@ -5,6 +5,7 @@ import type { ColorValue } from "react-native";
 import { Colors } from "../../constants/colors";
 import { useAuth } from "../../context/AuthContext";
 import { clearJourneyPreview } from "../../lib/journey";
+import { useReducedMotion } from "../../lib/motion";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -29,6 +30,7 @@ function TabIcon({
 }
 
 export default function TabsLayout() {
+  const reducedMotion = useReducedMotion();
   const { user } = useAuth();
   const userId = user?.id;
   React.useLayoutEffect(() => clearJourneyPreview, [userId]);
@@ -39,6 +41,7 @@ export default function TabsLayout() {
       key={userId}
       screenOptions={{
         headerShown: false,
+        animation: reducedMotion ? "none" : "fade",
         tabBarStyle: {
           backgroundColor: Colors.bg.lowest,
           borderTopColor: Colors.borderSoft,

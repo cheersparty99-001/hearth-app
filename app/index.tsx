@@ -1,7 +1,7 @@
-import React, { useEffect } from "react";
+import React, { useCallback, useEffect, useRef } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Colors } from "../constants/colors";
@@ -10,16 +10,24 @@ import { useAuth } from "../context/AuthContext";
 export default function SplashScreen() {
   const router = useRouter();
   const { session, loading } = useAuth();
+  const navigating = useRef(false);
+
+  useFocusEffect(useCallback(() => {
+    navigating.current = false;
+  }, []));
 
   useEffect(() => {
-    if (!loading && session) {
-      const t = setTimeout(() => router.replace("/(tabs)/home"), 2000);
-      return () => clearTimeout(t);
+    if (!loading && session && !navigating.current) {
+      navigating.current = true;
+      router.replace("/(tabs)/home");
     }
   }, [loading, session, router]);
 
-  const handleBegin = () => {
+  const handleBegin = (signIn = false) => {
+    if (navigating.current) return;
+    navigating.current = true;
     if (session) router.replace("/(tabs)/home");
+    else if (signIn) router.push({ pathname: "/onboarding", params: { mode: "signin" } });
     else router.push("/onboarding");
   };
 
@@ -40,14 +48,14 @@ export default function SplashScreen() {
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
           <Text accessibilityRole="header" style={styles.title}>Hearth</Text>
           <View style={styles.actions}>
-            <Pressable accessibilityRole="button" style={styles.cta} onPress={handleBegin}>
+            <Pressable accessibilityRole="button" style={styles.cta} onPress={() => handleBegin()}>
               <Text style={styles.ctaText}>{session ? "Continue" : "Get started"}</Text>
             </Pressable>
             {!session && (
               <Pressable
                 accessibilityRole="button"
                 style={styles.signIn}
-                onPress={() => router.push({ pathname: "/onboarding", params: { mode: "signin" } })}
+                onPress={() => handleBegin(true)}
               >
                 <Text style={styles.signInText}>Sign in</Text>
               </Pressable>
