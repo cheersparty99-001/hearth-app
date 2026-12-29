@@ -17,6 +17,7 @@ import { Colors } from "../../constants/colors";
 import EmberMemory from "../../components/EmberMemory";
 import { useAuth } from "../../context/AuthContext";
 import { clearEmberSharing } from "../../lib/consent";
+import { checkInsEnabled, clearCheckIn, setCheckInsEnabled } from "../../lib/emberCheckIn";
 import { clearPendingJourney } from "../../lib/journey";
 import { supabase } from "../../lib/supabase";
 import { useReducedMotion } from "../../lib/motion";
@@ -133,6 +134,34 @@ export default function Profile() {
     );
   };
 
+  const manageCheckIns = async () => {
+    if (!userId || inFlight.current) return;
+    try {
+      const enabled = await checkInsEnabled(userId);
+      Alert.alert(
+        "Daily check-ins",
+        "When memory and sharing are on, Ember can ask about yesterday’s chat. This setting applies to this device.",
+        [
+          { text: "Cancel", style: "cancel" },
+          { text: enabled ? "Turn off" : "Turn on", onPress: async () => {
+            if (inFlight.current) return;
+            inFlight.current = true;
+            try {
+              await setCheckInsEnabled(userId, !enabled);
+              Alert.alert(enabled ? "Check-ins turned off" : "Check-ins turned on");
+            } catch {
+              Alert.alert("Could not save your choice", "Please try again.");
+            } finally {
+              inFlight.current = false;
+            }
+          } },
+        ]
+      );
+    } catch {
+      Alert.alert("Could not load check-in settings", "Please try again.");
+    }
+  };
+
   const showAbout = () => {
     Alert.alert(
       "Hearth v1.0",
@@ -177,6 +206,7 @@ export default function Profile() {
       deleted = true;
       const cleared = await Promise.allSettled([
         clearEmberSharing(user.id),
+        clearCheckIn(user.id),
         clearPendingJourney(user.id),
       ]);
       if (cleared.some(result => result.status === "rejected")) {
@@ -269,6 +299,8 @@ export default function Profile() {
             />
             <Divider />
             <MenuRow icon="chatbubble-outline" label="Ember sharing" onPress={confirmWithdrawal} />
+            <Divider />
+            <MenuRow icon="sunny-outline" label="Daily check-ins" onPress={manageCheckIns} />
             <Divider />
             <MenuRow
               icon="shield"

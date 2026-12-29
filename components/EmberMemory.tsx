@@ -11,7 +11,7 @@ import { supabase } from "../lib/supabase";
 const actions = {
   edit: { label: "Save changes", description: "Ember will use your edited summary." },
   clear: { label: "Clear memory", description: "Ember will forget this summary and start a new one as you chat." },
-  disable: { label: "Turn off memory", description: "This clears your summary and stops new summaries." },
+  disable: { label: "Turn off memory", description: "This clears your summary and stops new summaries and daily check-ins." },
   enable: { label: "Turn on memory", description: "Ember can make a new summary from your next conversations." },
 };
 

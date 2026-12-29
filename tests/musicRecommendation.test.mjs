@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
-import { mentionsSelfHarm } from "../lib/crisis.ts";
+import { mentionsCrisis } from "../lib/crisis.ts";
 import { nextTrack } from "../lib/emberActions.ts";
 
 // Use the same extensionless import as the app without loading native audio assets.
@@ -17,7 +17,7 @@ runInNewContext(outputText, {
   require: name => {
     if (name === "./emberActions") return { nextTrack };
     assert.equal(name, "./crisis");
-    return { mentionsSelfHarm };
+    return { mentionsCrisis };
   },
 });
 

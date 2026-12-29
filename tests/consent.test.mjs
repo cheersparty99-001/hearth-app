@@ -83,6 +83,9 @@ async function conversation(history = [], initialMemory = null) {
   const consent = open();
   const alerts = [];
   const requests = [];
+  let focus;
+  let appState;
+  let recent = history;
   const writes = [];
   const state = [];
   const effects = [];
@@ -118,7 +121,7 @@ async function conversation(history = [], initialMemory = null) {
     useRef: value => state[index++] ??= { current: value },
     useEffect: effect => effects.push(effect),
     useCallback: callback => callback,
-    createElement(type, props) {
+    createElement(type, props, ...children) {
       if (type === "FlatList") list = props;
       if (props?.accessibilityLabel === "Message Ember") draft = props;
       if (props?.accessibilityLabel === "Send message") send = props.onPress;
@@ -128,19 +131,27 @@ async function conversation(history = [], initialMemory = null) {
       if (props?.accessibilityLabel === "Suggest music") suggest = props;
       if (props?.accessibilityLabel?.startsWith("Play ")) play = props;
       if (typeof type === "function" && props?.music) type(props);
-      return { type, props };
+      return { type, props: { ...props, children: children.length === 1 ? children[0] : children } };
     },
   };
   const chat = load("app/(tabs)/chat.tsx", {
     react: { ...react, default: react },
     "react-native": {
+      AppState: { currentState: "active", addEventListener: (_, fn) => {
+        appState = fn;
+        return { remove() { appState = undefined; } };
+      } },
       Alert: { alert: (...args) => alerts.push(args) },
       FlatList: "FlatList",
       Keyboard: { dismiss() {} },
       Platform: { OS: "ios" },
       StyleSheet: { create: styles => styles },
     },
-    "expo-router": { useFocusEffect() {}, router: { navigate: path => playback.push(path) } },
+    "expo-router": { useFocusEffect(fn) { focus = fn; }, router: { navigate: path => playback.push(path) } },
+    "../../lib/emberCheckIn": load("lib/emberCheckIn.ts", {
+      "expo-secure-store": store,
+      "./crisis": load("lib/crisis.ts", {}),
+    }),
     "../../components/EmberActions": { ModeButtons: "ModeButtons", MusicFeedback: "MusicFeedback", ClosingActions: "ClosingActions" },
     "../../lib/emberActions": load("lib/emberActions.ts", {}),
     "../../lib/musicRecommendation": load("lib/musicRecommendation.ts", {
@@ -159,6 +170,10 @@ async function conversation(history = [], initialMemory = null) {
     "../../lib/crisis": { mentionsSelfHarm: () => false },
     "../../lib/history": {
       loadHistory: async () => ({ messages: history, turns: 3, memory, memoryError: false }),
+      loadCheckInMessages: async () => {
+        if (recent instanceof Error) throw recent;
+        return recent;
+      },
       readMemory: async () => memory,
       filterContext: load("lib/history.ts", {}).filterContext,
       changeMemory: async (client, user, previous, action, text) => {
@@ -221,6 +236,9 @@ async function conversation(history = [], initialMemory = null) {
     consent, store, alerts, requests, writes, render,
     frames,
     list: () => list,
+    focus: () => focus(),
+    foreground: state => appState(state),
+    recent: value => { recent = value; },
     draft: () => draft,
     send: () => send(),
     mode: () => modeButtons,
@@ -240,6 +258,69 @@ async function conversation(history = [], initialMemory = null) {
     onReply: fn => { onReply = fn; },
   };
 }
+
+test("the next-day check-in is view-only, respects sharing and can be dismissed for the day", async () => {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const history = [{ id: "1", role: "user", content: "I'm sad because my friend moved away", created_at: yesterday.toISOString() }];
+  const view = await conversation(history);
+  const refresh = async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    view.render();
+    return view.list().ListFooterComponent;
+  };
+  const blur = view.focus();
+  assert.equal(await refresh(), undefined);
+  await view.consent.allowEmberSharing("a");
+  view.foreground("active");
+  const footer = await refresh();
+  assert.match(footer.props.children[0].props.children, /my friend moved away/);
+  assert.equal(view.list().data.length, 2);
+  assert.equal(view.requests.length, 0);
+  assert.equal(view.writes.length, 0);
+  view.foreground("background");
+  assert.equal(await refresh(), undefined);
+  view.foreground("active");
+  await (await refresh()).props.children[1].props.onPress();
+  blur();
+  view.focus();
+  assert.equal(await refresh(), undefined);
+});
+
+test("a late check-in cannot appear after blur or a memory reset", async () => {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const history = [{ id: "1", role: "user", content: "I'm sad because of work", created_at: yesterday.toISOString() }];
+  const view = await conversation(history);
+  await view.consent.allowEmberSharing("a");
+  const blur = view.focus();
+  blur();
+  await new Promise(resolve => setImmediate(resolve));
+  view.render();
+  assert.equal(view.list().ListFooterComponent, undefined);
+  const disabled = await conversation(history, { enabled: false, revision: 1 });
+  await disabled.consent.allowEmberSharing("a");
+  disabled.focus();
+  await new Promise(resolve => setImmediate(resolve));
+  disabled.render();
+  assert.equal(disabled.list().ListFooterComponent, undefined);
+});
+
+test("a failed check-in read stays quiet and does not disable memory", async () => {
+  const view = await conversation();
+  await view.consent.allowEmberSharing("a");
+  view.recent(new Error("offline"));
+  view.focus();
+  await new Promise(resolve => setImmediate(resolve));
+  view.render();
+  assert.equal(view.list().ListFooterComponent, undefined);
+  view.draft().onChangeText("Good night");
+  view.render();
+  await view.send();
+  view.render();
+  assert.equal(view.footer().memoryEnabled, true);
+  assert.equal(view.requests.length, 0);
+});
 
 test("only a completed reply offers music and tapping it sends no extra message", async () => {
   const view = await conversation();
@@ -567,7 +648,7 @@ test("a failed reply after a memory reset stays visible when a later message get
 });
 
 test("Profile offers withdrawal, preserves consent on cancel and clears it on deletion", async () => {
-  const { open } = storage();
+  const { open, store } = storage();
   const consent = open();
   const alerts = [];
   const actions = new Map();
@@ -598,6 +679,7 @@ test("Profile offers withdrawal, preserves consent on cancel and clears it on de
     "../../constants/colors": { Colors: { accent: {}, bg: {}, text: {} } },
     "../../context/AuthContext": { useAuth: () => ({ user: { id: "a" } }) },
     "../../lib/consent": consent,
+    "../../lib/emberCheckIn": load("lib/emberCheckIn.ts", { "expo-secure-store": store }),
     "../../lib/journey": { clearPendingJourney: async () => {} },
     "../../lib/supabase": {
       supabase: {
@@ -608,6 +690,12 @@ test("Profile offers withdrawal, preserves consent on cancel and clears it on de
   });
   profile.default();
   assert.equal(actions.has("Notifications"), false);
+  await actions.get("Daily check-ins")();
+  assert.equal(alerts.at(-1)[2][1].text, "Turn off");
+  await alerts.at(-1)[2][1].onPress();
+  await actions.get("Daily check-ins")();
+  assert.equal(alerts.at(-1)[2][1].text, "Turn on");
+  alerts.length = 0;
   await consent.allowEmberSharing("a");
   actions.get("Ember sharing")();
   assert.equal(alerts[0][2][0].style, "cancel");

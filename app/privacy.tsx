@@ -53,6 +53,10 @@ export default function Privacy() {
             {"Hearth calculates your wellness profile on your device. Before you send your first message, Hearth asks for permission to share with Anthropic. If you allow it, our server sends your message, recent conversation and any available display name, wellness profile and memory summary to Anthropic for replies. When memory is on, Anthropic also processes recent conversations to update Ember’s memory."}
           </Section>
 
+          <Section title="Daily check-ins">
+            {"When memory and sharing are on, Ember can use yesterday’s chat to ask how you’re doing when you open the chat. Hearth prepares this question on your device. It stays out of your chat history. If you choose Not today, this device saves the date of your choice. You can turn check-ins off in Profile under Daily check-ins. This setting is saved on this device."}
+          </Section>
+
           <Section title="Not a medical service">
             {"Hearth supports self-reflection and is not therapy, diagnosis, or medical advice. If you are in crisis, contact your local emergency services."}
           </Section>

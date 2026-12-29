@@ -56,6 +56,20 @@ export async function loadHistory(client: SupabaseClient, userId: string) {
   return { messages, turns: count, memory, memoryError: false };
 }
 
+// Refresh on focus: the chat tab can stay mounted overnight or while another device sends messages.
+export async function loadCheckInMessages(client: SupabaseClient, userId: string, memory: Memory | null) {
+  if (memory?.enabled === false) return [];
+  const query = client.from("chat_messages")
+    .select("id,role,content,created_at")
+    .eq("user_id", userId)
+    .eq("memory_revision", memory?.revision ?? 0);
+  if (memory?.context_after) query.gt("created_at", memory.context_after);
+  const { data, error } = await query.order("created_at", { ascending: false })
+    .order("id", { ascending: false }).limit(30);
+  if (error || !data) throw new Error("Could not check recent messages.");
+  return filterContext(data.reverse(), memory).filter(message => message.role === "user");
+}
+
 export async function loadMemoryMessages(
   client: SupabaseClient, userId: string, replyTime: string, memory: Memory | null = null
 ) {

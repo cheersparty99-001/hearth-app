@@ -1,4 +1,5 @@
 import { allowEmberSharing, canShareWithEmber } from "../../lib/consent";
+import { checkInsEnabled, checkInText, localDay, skippedToday, skipToday } from "../../lib/emberCheckIn";
 import { detectMode, isClosing, nextTrack, type EmberMode } from "../../lib/emberActions";
 import { ClosingActions, ModeButtons, MusicFeedback } from "../../components/EmberActions";
 import { createChatScroll } from "../../lib/chatScroll";
@@ -9,6 +10,7 @@ import { useReducedMotion } from "../../lib/motion";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
+  AppState,
   View,
   Text,
   StyleSheet,
@@ -27,7 +29,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "../../constants/colors";
 import { useAuth } from "../../context/AuthContext";
 import { supabase } from "../../lib/supabase";
-import { changeMemory, readMemory, filterContext, loadHistory, loadMemoryMessages, saveMemory, type Memory } from "../../lib/history";
+import { changeMemory, readMemory, filterContext, loadCheckInMessages, loadHistory, loadMemoryMessages, saveMemory, type Memory } from "../../lib/history";
 import {
   EmberError,
   MAX_MESSAGE_LENGTH,
@@ -213,6 +215,9 @@ export default function Chat() {
 function Conversation({ userId, email }: { userId: string; email?: string }) {
   const [loading, setLoading] = useState(true);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
+  const [checkIn, setCheckIn] = useState<{ text: string; day: string }>();
+  const skippedDay = useRef<string | undefined>(undefined);
+  const lastUserId = useRef<string | undefined>(undefined);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
   const active = useRef(false);
@@ -276,6 +281,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
         created_at: d.created_at,
       }));
       setMessages([WELCOME, ...loaded]);
+      lastUserId.current = loaded.slice().reverse().find(message => message.role === "user")?.id;
 
       // New profiles are seeded with the email prefix. Only share a distinct display name.
       const displayName = prof?.name?.trim();
@@ -318,12 +324,19 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
     if (replyFrame.current !== undefined) cancelAnimationFrame(replyFrame.current);
   }, [scroll]);
 
-  // Profile can change the memory boundary while the chat tab remains mounted.
+  // A check-in is a view-only footer. It never becomes a saved message or a model request.
   useFocusEffect(useCallback(() => {
-    if (loading || busy.current) return;
-    let cancelled = false;
-    readMemory(supabase, userId).then(current => {
-      if (cancelled || busy.current || !active.current) return;
+    if (loading || loadFailed) return;
+    let generation = 0;
+    const hide = () => {
+      generation++;
+      setCheckIn(undefined);
+    };
+    const refresh = async (request: number) => {
+      const valid = () => request === generation && !busy.current && active.current;
+      if (!valid()) return;
+      const current = await readMemory(supabase, userId);
+      if (!valid()) return;
       if (current?.revision !== memoryRef.current?.revision) {
         setClosing(undefined);
         setMode(undefined);
@@ -331,13 +344,55 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
         liked.current = undefined;
         setMusicNotice("");
         setLoadAttempt(n => n + 1);
+        return;
       }
       setMemoryEnabled(current?.enabled !== false);
-    }).catch(() => {
-      if (!cancelled) setMemoryEnabled(false);
+      const day = localDay(new Date());
+      if (current?.enabled === false || skippedDay.current === day ||
+          !await canShareWithEmber(userId) || !valid() || !await checkInsEnabled(userId) ||
+          await skippedToday(userId, day) || !valid()) return;
+      const recent = await loadCheckInMessages(supabase, userId, current);
+      if (!valid()) return;
+      const now = new Date();
+      const text = checkInText(recent, now);
+      if (!text || localDay(now) !== day) return;
+      if (recent.length && recent.at(-1)?.id !== lastUserId.current) {
+        // Keep the user's reply to the check-in in the same context they see on screen.
+        setLoadAttempt(n => n + 1);
+        return;
+      }
+      const latest = await readMemory(supabase, userId);
+      if (!valid() || latest?.enabled === false || latest?.revision !== current?.revision ||
+          !await canShareWithEmber(userId) || !valid() || skippedDay.current === day) return;
+      if (localDay(new Date()) === day) setCheckIn({ day, text });
+    };
+    const open = () => {
+      hide();
+      refresh(generation).catch(() => {
+        // A failed optional check-in must not change the user's memory settings.
+      });
+    };
+    if (AppState.currentState === "active" || AppState.currentState == null) open();
+    const subscription = AppState.addEventListener("change", state => {
+      if (state === "active") open();
+      else hide();
     });
-    return () => { cancelled = true; };
-  }, [userId, loading]));
+    return () => {
+      hide();
+      subscription.remove();
+    };
+  }, [userId, loading, loadFailed]));
+
+  const dismissCheckIn = async () => {
+    if (!checkIn) return;
+    skippedDay.current = checkIn.day;
+    setCheckIn(undefined);
+    try {
+      await skipToday(userId, checkIn.day);
+    } catch {
+      if (active.current) Alert.alert("Could not save your choice", "This check-in is hidden for this session.");
+    }
+  };
 
   const activeMusic = useRef<Msg["music"]>(undefined);
   useEffect(() => {
@@ -388,6 +443,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       return;
     }
     const lastUser = recent.slice().reverse().find(m => m.role === "user");
+    if (checkIn) void dismissCheckIn();
     Keyboard.dismiss();
     setMode(undefined);
     setMessages(m => m.map(item => item.music ? { ...item, music: undefined } : item));
@@ -497,6 +553,8 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
     }
     setInput("");
     setMode(selectedMode);
+    lastUserId.current = userMsg.id;
+    setCheckIn(undefined);
     setMusicNotice("");
     scroll.sent();
     setMessages((m) => {
@@ -720,6 +778,13 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
                     memoryEnabled={memoryEnabled}
                     disabled={sending}
                   />
+                </View>
+              ) : checkIn && !sending ? (
+                <View style={styles.emberRow}>
+                  <Text style={styles.bubbleText}>{checkIn.text}</Text>
+                  <Pressable onPress={dismissCheckIn} accessibilityRole="button" style={styles.quickBtn}>
+                    <Text style={styles.quickLabel}>Not today</Text>
+                  </Pressable>
                 </View>
               ) : undefined}
               keyExtractor={messageKey}

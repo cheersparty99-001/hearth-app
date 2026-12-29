@@ -1,4 +1,4 @@
-import { mentionsSelfHarm } from "./crisis";
+import { mentionsCrisis } from "./crisis";
 import { nextTrack } from "./emberActions";
 
 type MusicTrack = { id: number; durationSeconds: number };
@@ -56,7 +56,6 @@ const themes = [
 
 const musicRequest = /(?:想听|想聽|听点|聽點|听一首|聽一首|听一段|聽一段|听首|聽首|推荐|推薦|来首|來首|来点|來點|放点|放點|播放|放一首|放一段|给我|給我).{0,12}(?:音乐|音樂|曲子|歌|冥想曲)|\b(?:recommend|suggest|want|need|give me|pick|put on|please play|can you play|could you play|^play|^find|^listen to)\b.{0,40}\b(?:music|song|track|tune|instrumental)\b|^(?:music|a song|音乐|音樂|纯音乐|純音樂)[?？!！.]?$/;
 const refusal = /(?:不想|不要|不|不用|别|別|不需要|讨厌|討厭|拒绝|拒絕)(?:听|聽|放|推荐|推薦|播放|音乐|音樂)|不用了|先不用|不需要了|只想聊|只想说|只想說|只想倾诉|只想傾訴|只想有人听|只想有人聽|只想你听|只想你聽|想静静|想靜靜|\b(no thanks|no thank you|no music|no songs?|no tracks?|skip music|just (?:want to )?(?:talk|vent|chat|listen to me)|only (?:want to )?(?:talk|vent|chat)|(?:don't|do not|doesn't|not|never|stop|avoid|dislike|hate)\b.{0,28}\b(?:music|songs?|tracks?|play|suggest|recommend))\b/;
-const crisis = /紧急情况|緊急情況|我有危险|我有危險|不安全|有生命危险|有生命危險|想结束一切|想結束一切|撑不下去|撐不下去|\b(in danger|emergency|crisis|not safe|unsafe|can't go on|end it all|overdose)\b/;
 
 function normalize(text: string) {
   return text.normalize("NFKC").toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ").trim();
@@ -65,9 +64,7 @@ function normalize(text: string) {
 // A denied feeling should not be treated as a request for support in either turn.
 const deniedFeeling = /\b(?:not|never|no longer|don't|do not) (?:feel(?:ing)? )?(?:angry|anxious|sad|lonely|stressed|overwhelmed|nervous)\b|(?:不|没有|沒有)(?:觉得|覺得|感到|感觉|感覺)?(?:生气|生氣|焦虑|焦慮|难过|難過|孤独|孤獨|紧张|緊張)/;
 
-export function isMusicCrisis(text: string) {
-  return mentionsSelfHarm(text) || crisis.test(normalize(text));
-}
+export const isMusicCrisis = mentionsCrisis;
 
 export function isMusicRequest(text: string) {
   const normalized = normalize(text);
