@@ -99,8 +99,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!data?.url) return { error: "Could not start sign-in." };
 
     const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo);
-    // User dismissed the browser — treat as a silent cancel, not an error.
-    if (result.type !== "success" || !result.url) return { error: null };
+    if (result.type === "cancel" || result.type === "dismiss") return { error: null };
+    if (result.type !== "success" || !result.url) return { error: "Sign-in did not complete." };
 
     // PKCE flow returns ?code=...
     const code = urlParam(result.url, "code");
@@ -122,7 +122,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    const { error } = await supabase.auth.signOut();
+    if (error) throw error;
   };
 
   const value = useMemo<AuthState>(

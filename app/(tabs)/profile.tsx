@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -36,6 +36,8 @@ export default function Profile() {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [saving, setSaving] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const inFlight = useRef(false);
 
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -85,22 +87,27 @@ export default function Profile() {
   };
 
   const saveName = async () => {
+    if (inFlight.current) return;
     const trimmed = draftName.trim();
     if (!trimmed || !user) {
-      setEditing(false);
+      Alert.alert("Could not save", "Enter a name and try again.");
       return;
     }
+    inFlight.current = true;
     setSaving(true);
-    const { error } = await supabase
-      .from("profiles")
-      .upsert({ id: user.id, name: trimmed });
-    setSaving(false);
-    if (error) {
-      Alert.alert("Could not save", error.message);
-      return;
+    try {
+      const { error } = await supabase
+        .from("profiles")
+        .upsert({ id: user.id, name: trimmed });
+      if (error) throw error;
+      setName(trimmed);
+      setEditing(false);
+    } catch {
+      Alert.alert("Could not save", "Please try again.");
+    } finally {
+      inFlight.current = false;
+      setSaving(false);
     }
-    setName(trimmed);
-    setEditing(false);
   };
 
   const showAbout = () => {
@@ -110,17 +117,32 @@ export default function Profile() {
     );
   };
 
+  const handleSignOut = async () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSigningOut(true);
+    try {
+      await signOut();
+    } catch {
+      Alert.alert("Could not sign out", "Please try again.");
+    } finally {
+      inFlight.current = false;
+      setSigningOut(false);
+    }
+  };
+
   const confirmSignOut = () => {
     Alert.alert("Sign out?", "You can sign back in anytime.", [
       { text: "Cancel", style: "cancel" },
-      { text: "Sign Out", style: "destructive", onPress: () => signOut() },
+      { text: "Sign Out", style: "destructive", onPress: handleSignOut },
     ]);
   };
 
   const [deleting, setDeleting] = useState(false);
 
   const deleteAccount = async () => {
-    if (!user || deleting) return;
+    if (!user || inFlight.current) return;
+    inFlight.current = true;
     setDeleting(true);
     let deleted = false;
     try {
@@ -143,6 +165,7 @@ export default function Profile() {
         deleted ? "Please sign out again to clear this device." : "Please check your connection and try again."
       );
     } finally {
+      inFlight.current = false;
       setDeleting(false);
     }
   };
@@ -235,11 +258,11 @@ export default function Profile() {
             <MenuRow icon="bulb" label="About Hearth" onPress={showAbout} />
           </View>
 
-          <Pressable accessibilityRole="button" disabled={deleting} style={styles.signOutBtn} onPress={confirmSignOut}>
+          <Pressable accessibilityRole="button" disabled={deleting || signingOut} style={styles.signOutBtn} onPress={confirmSignOut}>
             <Ionicons name="log-out-outline" size={20} color={Colors.text.secondary} />
-            <Text style={styles.signOutText}>Sign Out</Text>
+            <Text style={styles.signOutText}>{signingOut ? "Signing out…" : "Sign Out"}</Text>
           </Pressable>
-          <Pressable accessibilityRole="button" style={styles.signOutBtn} disabled={deleting} onPress={confirmDeletion}>
+          <Pressable accessibilityRole="button" style={styles.signOutBtn} disabled={deleting || signingOut} onPress={confirmDeletion}>
             <Ionicons name="trash-outline" size={20} color={Colors.accent.light} />
             <Text style={[styles.signOutText, { color: Colors.accent.light }]}>
               {deleting ? "Deleting…" : "Delete Account"}
@@ -249,21 +272,22 @@ export default function Profile() {
       </SafeAreaView>
 
       {/* Edit name modal */}
-      <Modal visible={editing} transparent animationType="fade" onRequestClose={() => setEditing(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setEditing(false)}>
+      <Modal visible={editing} transparent animationType="fade" onRequestClose={() => { if (!saving) setEditing(false); }}>
+        <Pressable style={styles.modalBackdrop} disabled={saving} onPress={() => setEditing(false)}>
           <Pressable style={styles.modalCard} onPress={() => {}}>
             <Text style={styles.modalTitle}>Your name</Text>
             <TextInput
               style={styles.modalInput}
               value={draftName}
               onChangeText={setDraftName}
+              editable={!saving}
               placeholder="How should we call you?"
               placeholderTextColor={Colors.text.muted}
               autoFocus
               maxLength={40}
             />
             <View style={styles.modalActions}>
-              <Pressable style={styles.modalCancel} onPress={() => setEditing(false)}>
+              <Pressable style={styles.modalCancel} disabled={saving} onPress={() => setEditing(false)}>
                 <Text style={styles.modalCancelText}>Cancel</Text>
               </Pressable>
               <Pressable

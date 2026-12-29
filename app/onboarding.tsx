@@ -37,7 +37,7 @@ export default function Onboarding() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const resetting = useRef(false);
+  const inFlight = useRef(false);
   const [sendingReset, setSendingReset] = useState(false);
 
   const goTo = (idx: number) => {
@@ -55,9 +55,37 @@ export default function Onboarding() {
     return false;
   };
 
-  const submit = async () => {
+  const authenticate = async (
+    action: () => Promise<{ error: string | null; needsConfirmation?: boolean }>,
+    errorTitle: string
+  ) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSubmitting(true);
+    try {
+      const { error, needsConfirmation } = await action();
+      if (error) {
+        Alert.alert(errorTitle, error);
+      } else if (needsConfirmation) {
+        Alert.alert(
+          "Confirm your email",
+          "We sent a confirmation link to your inbox. Confirm it, then sign in."
+        );
+        setMode("signin");
+        setPassword("");
+      }
+      // AuthGate navigates only after the session listener confirms sign-in.
+    } catch {
+      Alert.alert(errorTitle, "Please try again.");
+    } finally {
+      inFlight.current = false;
+      setSubmitting(false);
+    }
+  };
+
+  const submit = () => {
     if (mode === "signup" && !canRegister()) return;
-    if (!email || !password) {
+    if (!email.trim() || !password) {
       Alert.alert("Missing fields", "Please enter both email and password.");
       return;
     }
@@ -65,57 +93,24 @@ export default function Onboarding() {
       Alert.alert("Password too short", "Use at least 6 characters.");
       return;
     }
-    setSubmitting(true);
     if (mode === "signup") {
-      const { error, needsConfirmation } = await signUp(email, password);
-      setSubmitting(false);
-      if (error) {
-        Alert.alert("Sign up failed", error);
-        return;
-      }
-      if (needsConfirmation) {
-        Alert.alert(
-          "Confirm your email",
-          "We sent a confirmation link to your inbox. Confirm it, then sign in."
-        );
-        setMode("signin");
-        setPassword("");
-        return;
-      }
-      router.replace("/(tabs)/home");
-      return;
+      return authenticate(() => signUp(email, password), "Sign up failed");
     }
-
-    const { error } = await signIn(email, password);
-    setSubmitting(false);
-    if (error) {
-      Alert.alert("Sign in failed", error);
-      return;
-    }
-    router.replace("/(tabs)/home");
+    return authenticate(() => signIn(email, password), "Sign in failed");
   };
 
-  const onSocial = async (provider: "google" | "apple") => {
+  const onSocial = (provider: "google" | "apple") => {
     if (!canRegister()) return;
-    setSubmitting(true);
-    const { error } = await signInWithProvider(provider);
-    setSubmitting(false);
-    if (error) {
-      Alert.alert("Sign-in failed", error);
-      return;
-    }
-    // On success the auth listener updates the session; AuthGate routes in.
-    // Navigate explicitly too, in case we're already on an auth screen.
-    router.replace("/(tabs)/home");
+    return authenticate(() => signInWithProvider(provider), "Sign-in failed");
   };
 
   const onForgotPassword = async () => {
-    if (resetting.current) return;
+    if (inFlight.current) return;
     if (!email.trim()) {
       Alert.alert("Enter your email", "Type your email above, then tap reset.");
       return;
     }
-    resetting.current = true;
+    inFlight.current = true;
     setSendingReset(true);
     try {
       const { error } = await resetPassword(email.trim());
@@ -124,7 +119,7 @@ export default function Onboarding() {
         error ?? "Open the newest reset link on this phone right away. Older links may no longer work."
       );
     } finally {
-      resetting.current = false;
+      inFlight.current = false;
       setSendingReset(false);
     }
   };
@@ -134,7 +129,7 @@ export default function Onboarding() {
       accessibilityRole="button"
       style={[styles.cta, mode === "signin" && styles.signInButton, submitting && styles.ctaDisabled]}
       onPress={submit}
-      disabled={submitting}
+      disabled={submitting || sendingReset}
     >
       {submitting ? (
         <ActivityIndicator color={Colors.accent.onPrimary} />
@@ -228,7 +223,7 @@ export default function Onboarding() {
             <Pressable
               accessibilityRole="button"
               style={styles.link}
-              disabled={submitting}
+              disabled={submitting || sendingReset}
               onPress={() => setMode(mode === "signup" ? "signin" : "signup")}
             >
               <Text style={styles.linkText}>
@@ -306,7 +301,7 @@ export default function Onboarding() {
                 accessibilityRole="button"
                 style={[styles.social, styles.socialApple]}
                 onPress={() => onSocial("apple")}
-                disabled={submitting}
+                disabled={submitting || sendingReset}
               >
                 <Ionicons name="logo-apple" size={20} color={Colors.bg.primary} />
                 <Text style={styles.socialAppleText}>Continue with Apple</Text>
@@ -317,7 +312,7 @@ export default function Onboarding() {
               accessibilityRole="button"
               style={[styles.social, styles.socialGoogle]}
               onPress={() => onSocial("google")}
-              disabled={submitting}
+              disabled={submitting || sendingReset}
             >
               <Ionicons name="logo-google" size={18} color={Colors.text.primary} />
               <Text style={styles.socialGoogleText}>Continue with Google</Text>
