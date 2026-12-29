@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   Animated,
   Easing,
@@ -92,10 +92,91 @@ function formatTime(millis: number): string {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
+// Only the progress readout subscribes to position ticks. The controls can still
+// read the latest sample immediately when a seek follows a playback event.
+function createPositionClock() {
+  let position = 0;
+  let listener: (() => void) | undefined;
+  return {
+    read: () => position,
+    subscribe(onChange: () => void) {
+      listener = onChange;
+      return () => { listener = undefined; };
+    },
+    update(next: number) {
+      if (position === next) return;
+      position = next;
+      listener?.();
+    },
+  };
+}
+
+function PlaybackProgress({
+  clock, progress, duration, isPlaying, visible, seekTo, seekBy,
+}: {
+  clock: ReturnType<typeof createPositionClock>;
+  progress: Animated.Value;
+  duration: number;
+  isPlaying: boolean;
+  visible: boolean;
+  seekTo: (target: number) => void;
+  seekBy: (deltaMs: number) => void;
+}) {
+  const position = useSyncExternalStore(clock.subscribe, clock.read, clock.read);
+  const [barWidth, setBarWidth] = useState(0);
+  const reducedMotion = useReducedMotion();
+  const frame = progressFrame(position, duration, isPlaying, reducedMotion);
+  useLayoutEffect(() => {
+    // A new sample, pause or seek always supersedes the previous projection.
+    progress.setValue(frame.ratio);
+    if (!frame.milliseconds) return;
+    const animation = Animated.timing(progress, {
+      toValue: frame.target,
+      duration: frame.milliseconds,
+      easing: Easing.linear,
+      isInteraction: false,
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [frame.ratio, frame.target, frame.milliseconds, progress]);
+
+  if (!visible) return null;
+  return (
+    <>
+      <Pressable
+        style={styles.progressBar}
+        accessibilityRole="adjustable"
+        accessibilityLabel="Playback position"
+        accessibilityValue={{ text: `${formatTime(position)} of ${formatTime(duration)}` }}
+        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+        onAccessibilityAction={({ nativeEvent }) => {
+          if (nativeEvent.actionName === "increment") seekBy(10000);
+          if (nativeEvent.actionName === "decrement") seekBy(-10000);
+        }}
+        onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
+        onPress={(e) => {
+          if (barWidth <= 0) return;
+          const ratio = Math.max(0, Math.min(1, e.nativeEvent.locationX / barWidth));
+          seekTo(ratio * duration);
+        }}
+      >
+        <View style={styles.progressTrack} pointerEvents="none">
+          <Animated.View style={[styles.progressFill, { transform: [{ scaleX: progress }] }]} />
+        </View>
+      </Pressable>
+      <View style={styles.timeRow}>
+        <Text style={styles.timeText}>{formatTime(position)}</Text>
+        <Text style={styles.timeText}>{formatTime(duration)}</Text>
+      </View>
+    </>
+  );
+}
+
 export default function Meditation() {
   const [state, setState] = useState(initialPlayback);
-  const { activeTrack, isPlaying, position, duration, loading, loadError, sleepMinutes } = state;
-  const [barWidth, setBarWidth] = useState(0);
+  const { activeTrack, isPlaying, duration, loading, loadError, sleepMinutes } = state;
+  const [clock] = useState(createPositionClock);
   const [playerOpen, setPlayerOpen] = useState(false);
   const [playerVisible, setPlayerVisible] = useState(false);
   const [transition] = useState(() => new Animated.Value(0));
@@ -106,7 +187,19 @@ export default function Meditation() {
   );
   const reducedMotion = useReducedMotion();
   const [playback] = useState(() =>
-    createMeditationPlayback(TRACKS, setAudioModeAsync, createAudioPlayer, setState)
+    createMeditationPlayback(TRACKS, setAudioModeAsync, createAudioPlayer, next => {
+      clock.update(next.position);
+      setState(previous => (
+        previous.activeTrack === next.activeTrack &&
+        previous.isPlaying === next.isPlaying &&
+        previous.duration === next.duration &&
+        previous.loading === next.loading &&
+        previous.loadError === next.loadError &&
+        previous.sleepMinutes === next.sleepMinutes
+          ? previous
+          : next
+      ));
+    })
   );
   useEffect(() => playback.dispose, [playback]);
   const { load: loadAndPlay, toggle: togglePlay, setSleepTimer } = playback;
@@ -140,22 +233,6 @@ export default function Meditation() {
     return () => animation.stop();
   }, [playerOpen, playerVisible, reducedMotion, transition]);
 
-  const frame = progressFrame(position, duration, isPlaying, reducedMotion);
-  useLayoutEffect(() => {
-    // A new sample, pause or seek always supersedes the previous projection.
-    progress.setValue(frame.ratio);
-    if (!frame.milliseconds) return;
-    const animation = Animated.timing(progress, {
-      toValue: frame.target,
-      duration: frame.milliseconds,
-      easing: Easing.linear,
-      isInteraction: false,
-      useNativeDriver: true,
-    });
-    animation.start();
-    return () => animation.stop();
-  }, [frame.ratio, frame.target, frame.milliseconds, progress]);
-
   const trackRows = useMemo(() => TRACKS.map((track) => {
     const isActive = activeTrack?.id === track.id;
     return (
@@ -188,15 +265,9 @@ export default function Meditation() {
     }
   };
 
-  const seek = (locationX: number) => {
-    if (barWidth <= 0) return;
-    const ratio = Math.max(0, Math.min(1, locationX / barWidth));
-    return seekTo(ratio * duration);
-  };
-
   // Skip forward/back within the current track by a number of milliseconds.
   const seekBy = (deltaMs: number) => {
-    return seekTo(Math.max(0, Math.min(duration, position + deltaMs)));
+    return seekTo(Math.max(0, Math.min(duration, clock.read() + deltaMs)));
   };
 
   const prevTrack = () => {
@@ -247,6 +318,17 @@ export default function Meditation() {
     : -1;
   const hasPrev = currentIndex > 0;
   const hasNext = currentIndex >= 0 && currentIndex < TRACKS.length - 1;
+  const readout = (
+    <PlaybackProgress
+      clock={clock}
+      progress={progress}
+      duration={duration}
+      isPlaying={isPlaying}
+      visible={playerVisible}
+      seekTo={seekTo}
+      seekBy={seekBy}
+    />
+  );
 
   // ---- Track list ----
   return (
@@ -374,27 +456,7 @@ export default function Meditation() {
                 </Text>
               ) : null}
 
-              <Pressable
-                style={styles.progressBar}
-                accessibilityRole="adjustable"
-                accessibilityLabel="Playback position"
-                accessibilityValue={{ text: `${formatTime(position)} of ${formatTime(duration)}` }}
-                accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-                onAccessibilityAction={({ nativeEvent }) => {
-                  if (nativeEvent.actionName === "increment") seekBy(10000);
-                  if (nativeEvent.actionName === "decrement") seekBy(-10000);
-                }}
-                onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
-                onPress={(e) => seek(e.nativeEvent.locationX)}
-              >
-                <View style={styles.progressTrack} pointerEvents="none">
-                  <Animated.View style={[styles.progressFill, { transform: [{ scaleX: progress }] }]} />
-                </View>
-              </Pressable>
-              <View style={styles.timeRow}>
-                <Text style={styles.timeText}>{formatTime(position)}</Text>
-                <Text style={styles.timeText}>{formatTime(duration)}</Text>
-              </View>
+              {readout}
 
               {/* Controls */}
               <View style={styles.controls}>
@@ -483,6 +545,7 @@ export default function Meditation() {
           </SafeAreaView>
         </Animated.View>
       )}
+      {activeTrack && !playerVisible && readout}
     </View>
   );
 }

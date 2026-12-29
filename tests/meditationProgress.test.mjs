@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+import ts from "typescript";
 import { progressFrame } from "../lib/meditationProgress.ts";
+import { initialPlayback } from "../lib/meditationPlayback.ts";
 
 test("a playing session moves continuously until the next audio sample", () => {
   const first = progressFrame(2_000, 10_000, true, false);
@@ -32,4 +36,76 @@ test("unloaded tracks and out-of-range samples never project past the track", ()
   assert.deepEqual(progressFrame(11_000, 10_000, true, false), {
     ratio: 1, target: 1, milliseconds: 0,
   });
+});
+
+test("position ticks update the readout without changing the screen state or losing seek precision", () => {
+  const source = readFileSync(new URL("../app/(tabs)/meditation.tsx", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
+  });
+  let update;
+  let readout;
+  let seek;
+  let screenChanges = 0;
+  const hooks = [];
+  let index = 0;
+  const react = {
+    useState(initial) {
+      const slot = index++;
+      if (!(slot in hooks)) hooks[slot] = typeof initial === "function" ? initial() : initial;
+      return [hooks[slot], next => {
+        const value = typeof next === "function" ? next(hooks[slot]) : next;
+        if (value !== hooks[slot]) screenChanges++;
+        hooks[slot] = value;
+      }];
+    },
+    useMemo: factory => factory(),
+    useCallback: callback => callback,
+    useLayoutEffect() {},
+    useEffect() {},
+    createElement(type, props) {
+      if (props?.clock) readout = props;
+      return { type, props };
+    },
+  };
+  const modules = {
+    react: { ...react, default: react },
+    "react-native": {
+      Animated: { Value: class { interpolate() {} } },
+      StyleSheet: { create: styles => styles },
+    },
+    "../../constants/colors": { Colors: { accent: {}, bg: {}, text: {} } },
+    "../../lib/motion": { useReducedMotion: () => false },
+    "../../lib/meditationPlayback": {
+      initialPlayback,
+      createMeditationPlayback(tracks, configure, createPlayer, notify) {
+        update = notify;
+        return { seekTo: target => { seek = target; } };
+      },
+    },
+  };
+  const api = {};
+  runInNewContext(outputText, { exports: api, require: name => modules[name] ?? {} });
+  const render = () => {
+    index = 0;
+    api.default();
+  };
+  render();
+  const playing = { ...initialPlayback, activeTrack: { id: 1 }, duration: 120000, isPlaying: true };
+  update(playing);
+  render();
+  const initialChanges = screenChanges;
+  const positions = [];
+  const unsubscribe = readout.clock.subscribe(() => positions.push(readout.clock.read()));
+  update({ ...playing, position: 500 });
+  update({ ...playing, position: 1000 });
+  update({ ...playing, position: 1000 });
+  assert.deepEqual(positions, [500, 1000]);
+  assert.equal(screenChanges, initialChanges);
+  readout.seekBy(10000);
+  assert.equal(seek, 11000);
+  unsubscribe();
+  update({ ...playing, position: 11000, isPlaying: false });
+  assert.deepEqual(positions, [500, 1000]);
+  assert.equal(screenChanges, initialChanges + 1);
 });

@@ -9,7 +9,7 @@ import { useReducedMotion } from "../../lib/motion";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
-function TabIcon({
+const TabIcon = React.memo(function TabIcon({
   active,
   inactive,
   focused,
@@ -27,7 +27,7 @@ function TabIcon({
       color={color as string}
     />
   );
-}
+});
 
 export default function TabsLayout() {
   const reducedMotion = useReducedMotion();
