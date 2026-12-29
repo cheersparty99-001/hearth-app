@@ -1,6 +1,9 @@
 import { allowEmberSharing, canShareWithEmber } from "../../lib/consent";
 import { mentionsSelfHarm } from "../../lib/crisis";
 import { createChatScroll } from "../../lib/chatScroll";
+import { isMusicCrisis, isMusicRefusal, musicTimeLimit, recommendMusic } from "../../lib/musicRecommendation";
+import { TRACKS, formatTrackDuration } from "../../lib/meditationTracks";
+import { requestMeditation } from "../../lib/meditationRequest";
 import { useReducedMotion } from "../../lib/motion";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -11,11 +14,13 @@ import {
   FlatList,
   TextInput,
   Pressable,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
+import { router } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "../../constants/colors";
@@ -36,6 +41,7 @@ interface Msg {
   content: string;
   createdAt: Date;
   failed?: boolean;
+  music?: { userId: string; trackId: number; reason: string };
 }
 
 const WELCOME: Msg = {
@@ -74,6 +80,82 @@ function formatTime(d: Date): string {
   return `${h}:${m} ${ampm}`;
 }
 
+// Keep the suggestion in the view only. Never include it in chat history or memory.
+function withMusic(messages: Msg[], userId: string, requested = false): Msg[] {
+  const reply = messages.at(-1);
+  if (!reply || reply.role !== "assistant" || reply.failed || !reply.content.trim() || reply.music) {
+    return messages;
+  }
+  const user = messages.at(-2);
+  if (reply.id !== "welcome" && (user?.role !== "user" || !user.content.trim())) return messages;
+  const previous = messages.at(-4);
+  if (requested && previous?.role === "user" && (isMusicCrisis(previous.content) || isMusicRefusal(previous.content))) {
+    return messages;
+  }
+  const request = /[\u3400-\u9fff]/.test(user?.content ?? "") ? "推荐音乐" : "Recommend music";
+  const text = requested ? request : user?.content;
+  if (!text) return messages;
+  const context = requested ? user : previous;
+  const suggestion = recommendMusic(text, context?.role === "user" ? context.content : undefined, TRACKS);
+  if (!suggestion) return messages;
+  return [...messages.slice(0, -1), { ...reply, music: { userId, ...suggestion } }];
+}
+
+function showImmediateSupport(chinese: boolean) {
+  Alert.alert(
+    chinese ? "请及时寻求帮助" : "Get immediate support",
+    chinese
+      ? "如果你有伤害自己的可能或正面临危险，请立即联系当地紧急救援服务，并请信任的人陪伴你。"
+      : "If you may hurt yourself or are in immediate danger, call your local emergency services now. Reach out to someone you trust who can stay with you."
+  );
+}
+
+function explainUnavailableMusic(messages: Msg[]) {
+  const text = messages.at(-2)?.content ?? "";
+  const previous = messages.at(-4)?.content ?? "";
+  const chinese = /[\u3400-\u9fff]/.test(text);
+  if (isMusicCrisis(text) || isMusicCrisis(previous)) {
+    showImmediateSupport(chinese);
+    return;
+  }
+  const shortest = Math.min(...TRACKS.map(track => track.durationSeconds));
+  if (!isMusicRefusal(text) && musicTimeLimit(text) < shortest) {
+    const duration = formatTrackDuration(shortest);
+    Alert.alert(chinese
+      ? `最短的曲目也需要 ${duration}，超出了你指定的时间。`
+      : `The shortest track is ${duration}, longer than the time you mentioned.`);
+    return;
+  }
+  Alert.alert(chinese
+    ? "这次先不推荐。你可以在冥想页自由选择曲目。"
+    : "No suggestion for this conversation. You can choose a track in Meditate.");
+}
+
+function MusicCard({ music }: { music: NonNullable<Msg["music"]> }) {
+  const track = TRACKS.find(item => item.id === music.trackId);
+  if (!track) return null;
+  const duration = formatTrackDuration(track.durationSeconds);
+  return (
+    <View style={styles.musicCard}>
+      <Text style={styles.musicReason}>{music.reason}</Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Play ${track.title}, ${duration}`}
+        style={styles.musicPlay}
+        onPress={() => {
+          Keyboard.dismiss();
+          requestMeditation(music.userId, track.id);
+          router.navigate("/(tabs)/meditation");
+        }}
+      >
+        <Ionicons name="play-circle" color={Colors.accent.light} size={28} />
+        <Text style={styles.musicTitle}>{track.title}</Text>
+        <Text style={styles.musicReason}>{duration}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 // Only render complete emphasis pairs. Streaming fragments and saved text stay intact.
 function renderReply(content: string) {
   const parts: React.ReactNode[] = [];
@@ -104,6 +186,7 @@ const MessageRow = React.memo(function MessageRow({ item }: { item: Msg }) {
           <Text selectable style={styles.bubbleText}>
             {assistant ? renderReply(item.content) : item.content}
           </Text>
+          {item.music && <MusicCard music={item.music} />}
           {item.id !== "welcome" && (
             <Text style={styles.timestamp}>{formatTime(item.createdAt)}</Text>
           )}
@@ -220,7 +303,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
     const trimmed = text.trim();
     if (!trimmed || loading || busy.current || !active.current) return;
     if (mentionsSelfHarm(trimmed)) {
-      Alert.alert("Get immediate support", "If you may hurt yourself or are in immediate danger, call your local emergency services now. Reach out to someone you trust who can stay with you.");
+      showImmediateSupport(/[\u3400-\u9fff]/.test(trimmed));
     }
     if (trimmed.length > MAX_MESSAGE_LENGTH) {
       Alert.alert("Message too long", new EmberError(413).message);
@@ -283,7 +366,11 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
     }
     setInput("");
     scroll.sent();
-    setMessages((m) => [...m, userMsg]);
+    setMessages((m) => {
+      const last = m.at(-1);
+      if (!last?.music) return [...m, userMsg];
+      return [...m.slice(0, -1), { ...last, music: undefined }, userMsg];
+    });
 
     const history = [...messages, userMsg]
       .filter((m) => m.id !== "welcome" && !m.failed)
@@ -317,6 +404,10 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
         contextRef.current,
         userId
       );
+      if (replyFrame.current !== undefined) {
+        cancelAnimationFrame(replyFrame.current);
+        replyFrame.current = undefined;
+      }
       setAssistant(reply);
 
       let replyTime: string;
@@ -334,6 +425,8 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
         return;
       }
 
+      if (!active.current) return;
+      setMessages(m => withMusic(m, userId));
       turnsRef.current += 1;
       if (turnsRef.current >= 4 && active.current && memoryAvailable.current) {
         try {
@@ -376,6 +469,20 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
 
   const disabled = loading || sending;
   const sendDisabled = disabled || !input.trim();
+  const last = messages.at(-1);
+  const musicDisabled = disabled || loadFailed || last?.role !== "assistant" || !!last.failed;
+  const showMusic = () => {
+    if (musicDisabled || busy.current) return;
+    const next = withMusic(messages, userId, true);
+    if (!next.at(-1)?.music) {
+      explainUnavailableMusic(messages);
+      return;
+    }
+    Keyboard.dismiss();
+    scroll.sent();
+    setMessages(next);
+    scroll.layoutChanged();
+  };
 
   return (
     <View style={styles.root}>
@@ -385,6 +492,16 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
           <Ionicons name="flame" size={20} color={Colors.accent.light} />
           <Text accessibilityRole="header" style={styles.headerName}>Ember</Text>
           <Text style={styles.headerRole}>AI companion</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Suggest music"
+            accessibilityState={{ disabled: musicDisabled }}
+            disabled={musicDisabled}
+            onPress={showMusic}
+            style={[styles.musicButton, musicDisabled && styles.sendDisabled]}
+          >
+            <Ionicons name="musical-notes-outline" size={21} color={Colors.secondary} />
+          </Pressable>
         </View>
 
         <KeyboardAvoidingView
@@ -504,6 +621,41 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: "DMSans_400Regular",
     flexShrink: 1,
+  },
+  musicButton: {
+    marginLeft: "auto",
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  musicCard: {
+    marginTop: 12,
+    paddingHorizontal: 14,
+    paddingTop: 12,
+    paddingBottom: 4,
+    borderRadius: 14,
+    backgroundColor: Colors.bg.card,
+  },
+  musicReason: {
+    color: Colors.text.secondary,
+    fontSize: 14,
+    lineHeight: 20,
+    fontFamily: "DMSans_400Regular",
+  },
+  musicPlay: {
+    flexDirection: "row",
+    gap: 8,
+    alignItems: "center",
+    minHeight: 48,
+    paddingVertical: 8,
+  },
+  musicTitle: {
+    flex: 1,
+    color: Colors.text.primary,
+    fontSize: 15,
+    lineHeight: 21,
+    fontFamily: "DMSans_600SemiBold",
   },
   body: { flex: 1 },
   loadingArea: {

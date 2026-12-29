@@ -5,6 +5,27 @@ import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { progressFrame } from "../lib/meditationProgress.ts";
 import { initialPlayback } from "../lib/meditationPlayback.ts";
+import { requestMeditation, takeMeditationRequest } from "../lib/meditationRequest.ts";
+
+test("a playback request is consumed once and cannot cross accounts", () => {
+  requestMeditation("first", 1);
+  assert.equal(takeMeditationRequest("first"), 1);
+  assert.equal(takeMeditationRequest("first"), undefined);
+  requestMeditation("first", 2);
+  assert.equal(takeMeditationRequest("second"), undefined);
+  assert.equal(takeMeditationRequest("first"), undefined);
+});
+
+test("a delayed visit cannot play an expired recommendation", t => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  requestMeditation("member", 1);
+  t.mock.timers.tick(3_999);
+  assert.equal(takeMeditationRequest("member"), 1);
+  requestMeditation("member", 2);
+  t.mock.timers.tick(4_000);
+  assert.equal(takeMeditationRequest("member"), undefined);
+  assert.equal(takeMeditationRequest("member"), undefined);
+});
 
 test("a playing session moves continuously until the next audio sample", () => {
   const first = progressFrame(2_000, 10_000, true, false);
@@ -46,6 +67,8 @@ test("position ticks update the readout without changing the screen state or los
   let update;
   let readout;
   let seek;
+  let focus;
+  const actions = [];
   let screenChanges = 0;
   const hooks = [];
   let index = 0;
@@ -76,11 +99,22 @@ test("position ticks update the readout without changing the screen state or los
     },
     "../../constants/colors": { Colors: { accent: {}, bg: {}, text: {} } },
     "../../lib/motion": { useReducedMotion: () => false },
+    "expo-router": { useFocusEffect: callback => { focus = callback; } },
+    "../../context/AuthContext": { useAuth: () => ({ user: { id: "member" } }) },
+    "../../lib/meditationRequest": { takeMeditationRequest },
+    "../../lib/meditationTracks": {
+      TRACKS: [{ id: 1 }, { id: 2 }],
+      formatTrackDuration: () => "6:50",
+    },
     "../../lib/meditationPlayback": {
       initialPlayback,
       createMeditationPlayback(tracks, configure, createPlayer, notify) {
         update = notify;
-        return { seekTo: target => { seek = target; } };
+        return {
+          seekTo: target => { seek = target; },
+          load: track => actions.push(["load", track.id]),
+          toggle: () => actions.push(["toggle"]),
+        };
       },
     },
   };
@@ -108,4 +142,24 @@ test("position ticks update the readout without changing the screen state or los
   update({ ...playing, position: 11000, isPlaying: false });
   assert.deepEqual(positions, [500, 1000]);
   assert.equal(screenChanges, initialChanges + 1);
+
+  render();
+  focus();
+  requestMeditation("member", 1);
+  focus();
+  focus();
+  assert.deepEqual(actions, [["toggle"]]);
+
+  update(playing);
+  render();
+  requestMeditation("member", 1);
+  focus();
+  requestMeditation("member", 99);
+  focus();
+  assert.deepEqual(actions, [["toggle"]]);
+
+  requestMeditation("member", 2);
+  focus();
+  focus();
+  assert.deepEqual(actions, [["toggle"], ["load", 2]]);
 });

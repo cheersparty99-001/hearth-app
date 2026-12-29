@@ -78,7 +78,7 @@ test("if storage fails completely, withdrawal stays blocked in memory and report
 });
 
 // Exercise the actual send callbacks without native views or network requests.
-async function conversation() {
+async function conversation(history = []) {
   const { open, store } = storage();
   const consent = open();
   const alerts = [];
@@ -97,8 +97,11 @@ async function conversation() {
   let draft;
   let send;
   let quick;
+  let suggest;
+  let play;
   let list;
   let onReply;
+  const playback = [];
   const react = {
     memo: component => component,
     useState(initial) {
@@ -113,6 +116,9 @@ async function conversation() {
       if (props?.accessibilityLabel === "Message Ember") draft = props;
       if (props?.accessibilityLabel === "Send message") send = props.onPress;
       if (props?.key === "Reflect") quick = props.onPress;
+      if (props?.accessibilityLabel === "Suggest music") suggest = props;
+      if (props?.accessibilityLabel?.startsWith("Play ")) play = props;
+      if (typeof type === "function" && props?.music) type(props);
       return { type, props };
     },
   };
@@ -121,8 +127,17 @@ async function conversation() {
     "react-native": {
       Alert: { alert: (...args) => alerts.push(args) },
       FlatList: "FlatList",
+      Keyboard: { dismiss() {} },
       Platform: { OS: "ios" },
       StyleSheet: { create: styles => styles },
+    },
+    "expo-router": { router: { navigate: path => playback.push(path) } },
+    "../../lib/musicRecommendation": load("lib/musicRecommendation.ts", {
+      "./crisis": load("lib/crisis.ts", {}),
+    }),
+    "../../lib/meditationTracks": load("lib/meditationTracks.ts", {}),
+    "../../lib/meditationRequest": {
+      requestMeditation: (user, id) => playback.push([user, id]),
     },
     "../../constants/colors": { Colors: { accent: {}, bg: {}, text: {} } },
     "../../context/AuthContext": { useAuth: () => ({ user: { id: "a", email: "private@example.test" } }) },
@@ -131,9 +146,10 @@ async function conversation() {
     "../../lib/chatScroll": { createChatScroll: scroll => createChatScroll(scroll, schedule, cancel) },
     "../../lib/crisis": { mentionsSelfHarm: () => false },
     "../../lib/history": {
-      loadHistory: async () => ({ messages: [], turns: 3, memory: null, memoryError: false }),
+      loadHistory: async () => ({ messages: history, turns: 3, memory: null, memoryError: false }),
     },
     "../../lib/claude": {
+      EmberError: class extends Error {},
       MAX_MESSAGE_LENGTH: 4000,
       chatWithEmberStream: async (_, delta, context) => {
         requests.push(context);
@@ -166,6 +182,11 @@ async function conversation() {
     effects.length = 0;
     const screen = chat.default();
     screen.type(screen.props);
+    play = undefined;
+    for (const item of list?.data ?? []) {
+      const row = list.renderItem({ item });
+      row.type(row.props);
+    }
   };
   render();
   effects[0]();
@@ -178,9 +199,132 @@ async function conversation() {
     draft: () => draft,
     send: () => send(),
     quick: () => quick(),
+    suggest: () => suggest,
+    play: () => play,
+    playback,
     onReply: fn => { onReply = fn; },
   };
 }
+
+test("only a completed reply offers music and tapping it sends no extra message", async () => {
+  const view = await conversation();
+  await view.consent.allowEmberSharing("a");
+  view.draft().onChangeText("I can't sleep");
+  view.render();
+  view.onReply(delta => {
+    delta("Partial");
+    const [frame] = view.frames.values();
+    view.frames.clear();
+    frame();
+    view.render();
+    assert.equal(view.play(), undefined);
+    assert.deepEqual(view.playback, []);
+  });
+  await view.send();
+  view.render();
+  assert.equal(view.play().accessibilityLabel, "Play You Can Rest Now, 6:50");
+  assert.deepEqual(view.playback, []);
+  assert.equal(view.writes[1].content, "Reply");
+  view.play().onPress();
+  assert.deepEqual(view.playback, [["a", 1], "/(tabs)/meditation"]);
+  assert.equal(view.requests.length, 1);
+  assert.equal(view.writes.length, 2);
+});
+
+test("an interrupted reply cannot offer a card or start playback", async () => {
+  const view = await conversation();
+  await view.consent.allowEmberSharing("a");
+  view.draft().onChangeText("I can't sleep");
+  view.render();
+  view.onReply(delta => {
+    delta("Incomplete");
+    throw new Error("Disconnected");
+  });
+  await view.send();
+  view.render();
+  assert.equal(view.play(), undefined);
+  assert.equal(view.suggest().disabled, true);
+  assert.deepEqual(view.playback, []);
+  assert.equal(view.frames.size, 0);
+  assert.equal(view.writes.length, 1);
+});
+
+test("the music button uses no draft, consent grant, model call or chat write", async () => {
+  const view = await conversation();
+  view.draft().onChangeText("I can't sleep");
+  view.render();
+  view.suggest().onPress();
+  view.render();
+  assert.equal(view.play().accessibilityLabel, "Play Hold Yourself Gently, 6:40");
+  view.suggest().onPress();
+  view.render();
+  assert.equal(view.list().data.length, 1);
+  assert.equal(view.draft().value, "I can't sleep");
+  assert.equal(await view.consent.canShareWithEmber("a"), false);
+  assert.deepEqual(view.requests, []);
+  assert.deepEqual(view.writes, []);
+  assert.deepEqual(view.playback, []);
+});
+
+test("restored chats only offer music on request for the latest eligible pair", async () => {
+  const history = [
+    { id: "1", role: "user", content: "I can't sleep" },
+    { id: "2", role: "assistant", content: "I'm here." },
+  ];
+  const restored = await conversation(history);
+  assert.equal(restored.play(), undefined);
+  restored.suggest().onPress();
+  restored.render();
+  assert.equal(restored.play().accessibilityLabel, "Play You Can Rest Now, 6:50");
+  const refusal = await conversation([
+    ...history,
+    { id: "3", role: "user", content: "No music please" },
+    { id: "4", role: "assistant", content: "Of course." },
+  ]);
+  refusal.suggest().onPress();
+  refusal.render();
+  assert.equal(refusal.play(), undefined);
+  assert.match(refusal.alerts.at(-1)[0], /Meditate/);
+  const unfinished = await conversation([...history, { id: "3", role: "user", content: "Hello" }]);
+  assert.equal(unfinished.play(), undefined);
+  const chinese = await conversation([
+    { id: "1", role: "user", content: "今天是星期一" },
+    { id: "2", role: "assistant", content: "今天过得怎么样？" },
+  ]);
+  chinese.suggest().onPress();
+  chinese.render();
+  assert.match(chinese.list().data.at(-1).music.reason, /纯音乐/);
+});
+
+test("an urgent situation in this or the preceding turn blocks both music paths", async () => {
+  const view = await conversation();
+  await view.consent.allowEmberSharing("a");
+  for (const text of ["我有危险，睡不着", "我想听音乐"]) {
+    view.draft().onChangeText(text);
+    view.render();
+    await view.send();
+    view.render();
+    assert.equal(view.play(), undefined);
+    view.suggest().onPress();
+    view.render();
+    assert.equal(view.play(), undefined);
+    assert.match(view.alerts.at(-1)[0], /寻求帮助/);
+    assert.doesNotMatch(view.alerts.at(-1).join(" "), /音乐|冥想/);
+  }
+  assert.deepEqual(view.playback, []);
+});
+
+test("the music button explains a short time limit in the language of the conversation", async () => {
+  const view = await conversation([
+    { id: "1", role: "user", content: "只有五分钟，想听音乐" },
+    { id: "2", role: "assistant", content: "我明白。" },
+  ]);
+  view.suggest().onPress();
+  view.render();
+  assert.equal(view.play(), undefined);
+  assert.match(view.alerts.at(-1)[0], /最短.*5:18/);
+  assert.deepEqual(view.playback, []);
+});
 
 test("typing keeps the conversation data and list callbacks stable", async () => {
   const view = await conversation();

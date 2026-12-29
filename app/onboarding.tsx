@@ -221,7 +221,7 @@ export default function Onboarding() {
               />
               <Text accessibilityRole="header" style={styles.slideTitle}>Meet Ember</Text>
               <Text style={styles.slideBody}>
-                Talk through what’s on your mind with Ember, your AI companion, or choose a guided meditation.
+                Talk through what’s on your mind with Ember, your AI companion, or listen to instrumental meditation music.
               </Text>
               <Pressable accessibilityRole="button" style={styles.cta} onPress={() => goTo(2)}>
                 <Text style={styles.ctaText}>Next</Text>
