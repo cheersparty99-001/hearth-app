@@ -44,6 +44,7 @@ interface Msg {
   content: string;
   createdAt: Date;
   failed?: boolean;
+  report?: () => void;
   created_at?: string;
   music?: { userId: string; trackId: number; reason: string; limit: number; liked?: boolean; onSwap: () => void; onLike: () => void };
 }
@@ -195,7 +196,20 @@ const MessageRow = React.memo(function MessageRow({ item, disabled }: { item: Ms
           </Text>
           {item.music && <MusicCard music={item.music} disabled={!!disabled} />}
           {item.id !== "welcome" && (
-            <Text style={styles.timestamp}>{formatTime(item.createdAt)}</Text>
+            <View style={styles.messageDetails}>
+              {item.report && !item.failed && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Report Ember’s reply"
+                  onPress={item.report}
+                  style={styles.reportButton}
+                >
+                  <Ionicons name="flag-outline" size={14} color={Colors.text.secondary} />
+                  <Text style={styles.reportLabel}>Report</Text>
+                </Pressable>
+              )}
+              <Text style={styles.timestamp}>{formatTime(item.createdAt)}</Text>
+            </View>
           )}
         </>
       )}
@@ -245,6 +259,45 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
   const memoryRef = useRef<Memory | null>(null);
 
   const turnsRef = useRef(0);
+  const reporting = useRef(new Set<string>());
+
+  const reportReply = useCallback((messageId: string) => {
+    if (!active.current) return;
+    if (reporting.current.has(messageId)) {
+      Alert.alert("Sending your report", "Please wait for confirmation.");
+      return;
+    }
+    Keyboard.dismiss();
+    let submitted = false;
+    const submit = async (reason: "harmful" | "other") => {
+      if (submitted || reporting.current.has(messageId) || !active.current) return;
+      submitted = true;
+      reporting.current.add(messageId);
+      try {
+        const { data, error } = await supabase.rpc("report_ember_reply", {
+          p_user_id: userId, p_message_id: messageId, p_reason: reason,
+        });
+        if (error || (data !== "received" && data !== "already_reported")) throw new Error("Report unconfirmed");
+        if (active.current) {
+          if (data === "already_reported") Alert.alert("Already reported", "We’ve received a report for this reply.");
+          else Alert.alert("Report received", "Thank you. We’ll review this reply.");
+        }
+      } catch {
+        if (active.current) Alert.alert("Could not confirm your report", "Tap Report to try again.");
+      } finally {
+        reporting.current.delete(messageId);
+      }
+    };
+    Alert.alert(
+      "Report this reply?",
+      "Choose a reason to send your report. The Hearth team can review this reply, including any personal details in it. Your other messages aren’t included.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Harmful or offensive", onPress: () => submit("harmful") },
+        { text: "Other issue", onPress: () => submit("other") },
+      ]
+    );
+  }, [userId]);
 
   useEffect(() => {
     active.current = true;
@@ -279,6 +332,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
         content: d.content,
         createdAt: new Date(d.created_at),
         created_at: d.created_at,
+        report: d.role === "assistant" ? () => reportReply(d.id) : undefined,
       }));
       setMessages([WELCOME, ...loaded]);
       lastUserId.current = loaded.slice().reverse().find(message => message.role === "user")?.id;
@@ -313,7 +367,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       cancelled = true;
       active.current = false;
     };
-  }, [userId, email, loadAttempt]);
+  }, [userId, email, loadAttempt, reportReply]);
 
   useEffect(() => {
     reduceMotionRef.current = reducedMotion;
@@ -611,13 +665,15 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       }
       setAssistant(reply);
       let replyTime: string;
+      let replyId: string;
       try {
         const { data, error } = await supabase.from("chat_messages")
           .insert({ user_id: userId, role: "assistant", content: reply, memory_revision: current?.revision ?? 0 })
-          .select("created_at")
+          .select("id, created_at")
           .single();
         if (error?.code === "40001") throw new EmberError(409);
-        if (error || !data?.created_at) throw new Error();
+        if (error || !data?.id || !data.created_at) throw new Error();
+        replyId = data.id;
         replyTime = data.created_at;
       } catch (e) {
         if (e instanceof EmberError) throw e;
@@ -629,7 +685,9 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
 
       if (!active.current) return;
       setMessages(m => {
-        const saved = m.map(item => item.id === assistantId ? { ...item, created_at: replyTime } : item);
+        const saved = m.map(item => item.id === assistantId
+          ? { ...item, created_at: replyTime, report: () => reportReply(replyId) }
+          : item);
         if (crisisInSession.current || (selectedMode && selectedMode !== "relax" && !isMusicRequest(trimmed))) return saved;
         const eligible = currentMessages(saved, current);
         const card = withMusic(eligible, userId, feedback).at(-1);
@@ -946,12 +1004,13 @@ const styles = StyleSheet.create({
   },
   bold: { fontFamily: "DMSans_600SemiBold" },
   italic: { fontStyle: "italic" },
+  messageDetails: { flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "flex-end" },
+  reportButton: { minHeight: 44, minWidth: 44, flexDirection: "row", alignItems: "center", gap: 5 },
+  reportLabel: { color: Colors.text.secondary, fontFamily: "DMSans_500Medium", fontSize: 13 },
   timestamp: {
     color: Colors.text.secondary,
     fontSize: 12,
     fontFamily: "DMSans_400Regular",
-    marginTop: 4,
-    alignSelf: "flex-end",
   },
   bottomArea: {
     borderTopWidth: 1,

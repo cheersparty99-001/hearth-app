@@ -17,8 +17,8 @@ import { Colors } from "../../constants/colors";
 import EmberMemory from "../../components/EmberMemory";
 import { useAuth } from "../../context/AuthContext";
 import { clearEmberSharing } from "../../lib/consent";
-import { checkInsEnabled, clearCheckIn, setCheckInsEnabled } from "../../lib/emberCheckIn";
-import { clearPendingJourney } from "../../lib/journey";
+import { deleteAccount } from "../../lib/accountDeletion";
+import { checkInsEnabled, setCheckInsEnabled } from "../../lib/emberCheckIn";
 import { supabase } from "../../lib/supabase";
 import { useReducedMotion } from "../../lib/motion";
 
@@ -192,35 +192,19 @@ export default function Profile() {
 
   const [deleting, setDeleting] = useState(false);
 
-  const deleteAccount = async () => {
+  const handleDeletion = async () => {
     if (!user || inFlight.current) return;
     inFlight.current = true;
     setDeleting(true);
-    let deleted = false;
     try {
-      const { data, error } = await supabase.functions.invoke("delete-account", {
-        headers: { "x-confirm-account": user.id },
-        body: {},
-      });
-      if (error || data?.deleted !== true) throw new Error();
-      deleted = true;
-      const cleared = await Promise.allSettled([
-        clearEmberSharing(user.id),
-        clearCheckIn(user.id),
-        clearPendingJourney(user.id),
-      ]);
-      if (cleared.some(result => result.status === "rejected")) {
-        Alert.alert("Account deleted", "Could not clear all settings on this device.");
+      if (!await deleteAccount(user.id)) {
+        Alert.alert("Account deleted", "Some local settings may remain. Please sign out again.");
+        return;
       }
-      const { error: logoutError } = await supabase.auth.signOut({ scope: "local" });
-      if (logoutError) throw logoutError;
       if (router.canDismiss()) router.dismissAll();
       router.replace("/onboarding");
     } catch {
-      Alert.alert(
-        deleted ? "Account deleted" : "Deletion unconfirmed",
-        deleted ? "Please sign out again to clear this device." : "Please check your connection and try again."
-      );
+      Alert.alert("Deletion unconfirmed", "Please check your connection and try again.");
     } finally {
       inFlight.current = false;
       setDeleting(false);
@@ -230,10 +214,10 @@ export default function Profile() {
   const confirmDeletion = () => {
     Alert.alert(
       "Delete your account?",
-      "This permanently deletes your profile, answers, insights, conversations and Ember’s memory. This cannot be undone.",
+      "This permanently deletes your profile, answers, insights, conversations, reports and Ember’s memory. This cannot be undone.",
       [
         { text: "Cancel", style: "cancel" },
-        { text: "Delete Account", style: "destructive", onPress: deleteAccount },
+        { text: "Delete Account", style: "destructive", onPress: handleDeletion },
       ]
     );
   };

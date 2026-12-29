@@ -22,7 +22,7 @@ import { ReducedMotionContext, useMotionPreference } from "../lib/motion";
 SplashScreen.preventAutoHideAsync();
 
 function AuthGate({ children }: { children: React.ReactNode }) {
-  const { session, loading } = useAuth();
+  const { session, loading, pendingUser } = useAuth();
   const segments = useSegments();
   const router = useRouter();
 
@@ -33,7 +33,9 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     const onAuthScreen =
       first === "onboarding" || first === "index" || first === undefined;
 
-    if (!session && inTabs) {
+    if (pendingUser && (first === "index" || first === undefined)) {
+      router.replace("/onboarding");
+    } else if (!session && inTabs) {
       router.replace("/onboarding");
     } else if (
       session &&
@@ -43,7 +45,7 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     ) {
       router.replace("/(tabs)/home");
     }
-  }, [session, loading, segments]);
+  }, [session, loading, segments, pendingUser]);
 
   if (loading) {
     return (
@@ -53,6 +55,27 @@ function AuthGate({ children }: { children: React.ReactNode }) {
     );
   }
   return <>{children}</>;
+}
+
+function AppStack({ reducedMotion }: { reducedMotion: boolean }) {
+  const { session } = useAuth();
+  return (
+    <Stack
+      screenOptions={{
+        headerShown: false,
+        animation: reducedMotion ? "none" : "fade",
+        animationDuration: 200,
+        contentStyle: { backgroundColor: Colors.bg.primary },
+      }}
+    >
+      <Stack.Screen name="index" />
+      <Stack.Screen name="onboarding" />
+      <Stack.Screen name="reset-password" />
+      <Stack.Protected guard={!!session}>
+        <Stack.Screen name="(tabs)" />
+      </Stack.Protected>
+    </Stack>
+  );
 }
 
 export default function RootLayout() {
@@ -82,19 +105,7 @@ export default function RootLayout() {
         <AuthProvider>
           <AuthGate>
             <StatusBar style="light" />
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                animation: reducedMotion ? "none" : "fade",
-                animationDuration: 200,
-                contentStyle: { backgroundColor: Colors.bg.primary },
-              }}
-            >
-              <Stack.Screen name="index" />
-              <Stack.Screen name="onboarding" />
-              <Stack.Screen name="reset-password" />
-              <Stack.Screen name="(tabs)" />
-            </Stack>
+            <AppStack reducedMotion={reducedMotion} />
           </AuthGate>
         </AuthProvider>
       </ReducedMotionContext.Provider>

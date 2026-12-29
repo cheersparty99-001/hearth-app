@@ -86,6 +86,9 @@ async function conversation(history = [], initialMemory = null) {
   let focus;
   let appState;
   let recent = history;
+  const reports = [];
+  let reportResult = { data: "received" };
+  let reportButtons = [];
   const writes = [];
   const state = [];
   const effects = [];
@@ -129,6 +132,7 @@ async function conversation(history = [], initialMemory = null) {
       if (type === "MusicFeedback") feedback = props;
       if (type === "ClosingActions") footer = props;
       if (props?.accessibilityLabel === "Suggest music") suggest = props;
+      if (props?.accessibilityLabel === "Report Ember’s reply") reportButtons.push(props);
       if (props?.accessibilityLabel?.startsWith("Play ")) play = props;
       if (typeof type === "function" && props?.music) type(props);
       return { type, props: { ...props, children: children.length === 1 ? children[0] : children } };
@@ -194,6 +198,10 @@ async function conversation(history = [], initialMemory = null) {
     },
     "../../lib/supabase": {
       supabase: {
+        rpc: async (name, params) => {
+          reports.push([name, params]);
+          return reportResult;
+        },
         from(table) {
           return {
             select() { return this; },
@@ -222,6 +230,7 @@ async function conversation(history = [], initialMemory = null) {
     screen.type(screen.props);
     play = undefined;
     feedback = undefined;
+    reportButtons = [];
     effects.at(-1)();
     for (const item of list?.data ?? []) {
       const row = list.renderItem({ item });
@@ -234,6 +243,8 @@ async function conversation(history = [], initialMemory = null) {
   render();
   return {
     consent, store, alerts, requests, writes, render,
+    reports, reportButtons: () => reportButtons,
+    reportResult: value => { reportResult = value; },
     frames,
     list: () => list,
     focus: () => focus(),
@@ -320,6 +331,54 @@ test("a failed check-in read stays quiet and does not disable memory", async () 
   view.render();
   assert.equal(view.footer().memoryEnabled, true);
   assert.equal(view.requests.length, 0);
+});
+
+test("only saved Ember replies can be reported, with consent and no extra chat request", async () => {
+  const view = await conversation([
+    { id: "member-message", role: "user", content: "Private", created_at: "2026-01-01T00:00:00Z" },
+    { id: "saved-reply", role: "assistant", content: "Fixture reply", created_at: "2026-01-01T00:00:01Z" },
+  ]);
+  assert.equal(view.reportButtons().length, 1);
+  view.reportButtons()[0].onPress();
+  assert.equal(view.alerts.at(-1)[2][0].style, "cancel");
+  assert.equal(view.reports.length, 0);
+  view.reportButtons()[0].onPress();
+  const confirm = view.alerts.at(-1)[2][1].onPress;
+  await Promise.all([confirm(), confirm()]);
+  assert.deepEqual(JSON.parse(JSON.stringify(view.reports)), [
+    ["report_ember_reply", { p_user_id: "a", p_message_id: "saved-reply", p_reason: "harmful" }],
+  ]);
+  assert.equal(view.alerts.at(-1)[0], "Report received");
+  view.reportResult({ data: "already_reported" });
+  view.reportButtons()[0].onPress();
+  await view.alerts.at(-1)[2][1].onPress();
+  assert.equal(view.alerts.at(-1)[0], "Already reported");
+  assert.equal(view.requests.length, 0);
+  assert.equal(view.writes.length, 0);
+  assert.equal(await view.consent.canShareWithEmber("a"), false);
+});
+
+test("the fresh saved reply uses its database ID and unconfirmed reports allow retry", async () => {
+  const view = await conversation();
+  await view.consent.allowEmberSharing("a");
+  view.onReply(() => {
+    view.render();
+    assert.equal(view.reportButtons().length, 0);
+  });
+  await view.quick();
+  view.render();
+  assert.equal(view.reportButtons().length, 1);
+  view.reportResult({ error: { code: "offline" } });
+  view.reportButtons()[0].onPress();
+  await view.alerts.at(-1)[2][2].onPress();
+  assert.equal(view.alerts.at(-1)[0], "Could not confirm your report");
+  view.reportResult({ data: "received" });
+  view.reportButtons()[0].onPress();
+  await view.alerts.at(-1)[2][2].onPress();
+  assert.equal(view.reports.length, 2);
+  assert.equal(view.reports[1][1].p_message_id, "2");
+  assert.equal(view.reports[1][1].p_reason, "other");
+  assert.equal(view.alerts.at(-1)[0], "Report received");
 });
 
 test("only a completed reply offers music and tapping it sends no extra message", async () => {
@@ -664,6 +723,18 @@ test("Profile offers withdrawal, preserves consent on cancel and clears it on de
       return { text: type === "Text" ? children[0] : undefined };
     },
   };
+  const checkIns = load("lib/emberCheckIn.ts", { "expo-secure-store": store });
+  const adults = load("lib/adultAccess.ts", { "expo-secure-store": store, "react-native": { Platform: { OS: "ios" } } });
+  const account = load("lib/accountDeletion.ts", {
+    "./consent": consent,
+    "./emberCheckIn": checkIns,
+    "./adultAccess": adults,
+    "./journey": { clearPendingJourney: async () => {} },
+    "./supabase": { supabase: {
+      functions: { invoke: async () => ({ data: { deleted: true } }) },
+      auth: { signOut: async () => ({ error: null }) },
+    } },
+  });
   const profile = load("app/(tabs)/profile.tsx", {
     "../../lib/motion": { useReducedMotion: () => true },
     react: { ...react, default: react },
@@ -679,14 +750,8 @@ test("Profile offers withdrawal, preserves consent on cancel and clears it on de
     "../../constants/colors": { Colors: { accent: {}, bg: {}, text: {} } },
     "../../context/AuthContext": { useAuth: () => ({ user: { id: "a" } }) },
     "../../lib/consent": consent,
-    "../../lib/emberCheckIn": load("lib/emberCheckIn.ts", { "expo-secure-store": store }),
-    "../../lib/journey": { clearPendingJourney: async () => {} },
-    "../../lib/supabase": {
-      supabase: {
-        functions: { invoke: async () => ({ data: { deleted: true } }) },
-        auth: { signOut: async () => ({ error: null }) },
-      },
-    },
+    "../../lib/emberCheckIn": checkIns,
+    "../../lib/accountDeletion": account,
   });
   profile.default();
   assert.equal(actions.has("Notifications"), false);
@@ -704,7 +769,10 @@ test("Profile offers withdrawal, preserves consent on cancel and clears it on de
   assert.equal(alerts[1][0], "Sharing turned off");
   assert.equal(await open().canShareWithEmber("a"), false);
   await consent.allowEmberSharing("a");
+  await adults.rememberAdultAccess("a");
   actions.get("Delete Account")();
   await alerts.at(-1)[2][1].onPress();
   assert.equal(await open().canShareWithEmber("a"), false);
+  assert.equal(await adults.hasAdultAccess("a"), false);
+  assert.equal(await checkIns.checkInsEnabled("a"), true);
 });

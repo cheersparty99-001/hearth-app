@@ -145,6 +145,7 @@ function onboarding(mode, reduced) {
         props.ref.current = { scrollTo: options => scrolls.push(options) };
       }
       if (type === "Pressable" && children[0]?.text) buttons.set(children[0].text, props);
+      if (typeof type === "function") return type(props);
       return { text: type === "Text" ? children[0] : undefined };
     },
   };

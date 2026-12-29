@@ -23,8 +23,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Colors } from "../constants/colors";
 import { useAuth } from "../context/AuthContext";
 import { useReducedMotion } from "../lib/motion";
+import AdultAccess from "../components/AdultAccess";
 
 export default function Onboarding() {
+  const { pendingUser } = useAuth();
+  return pendingUser ? <AdultAccess key={pendingUser.id} userId={pendingUser.id} /> : <AccountForm />;
+}
+
+function AccountForm() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
@@ -63,7 +69,7 @@ export default function Onboarding() {
 
   const canRegister = () => {
     if (accepted) return true;
-    Alert.alert("Before you register", "Please confirm your age and agree to the terms and privacy policy.");
+    Alert.alert("Before you continue", "Please confirm you are at least 18 and agree to the terms and privacy policy.");
     return false;
   };
 
@@ -96,7 +102,7 @@ export default function Onboarding() {
   };
 
   const submit = () => {
-    if (mode === "signup" && !canRegister()) return;
+    if (!canRegister()) return;
     if (!email.trim() || !password) {
       Alert.alert("Missing fields", "Please enter both email and password.");
       return;
@@ -106,14 +112,14 @@ export default function Onboarding() {
       return;
     }
     if (mode === "signup") {
-      return authenticate(() => signUp(email, password), "Sign up failed");
+      return authenticate(() => signUp(email, password, accepted), "Sign up failed");
     }
-    return authenticate(() => signIn(email, password), "Sign in failed");
+    return authenticate(() => signIn(email, password, accepted), "Sign in failed");
   };
 
   const onSocial = (provider: "google" | "apple") => {
     if (!canRegister()) return;
-    return authenticate(() => signInWithProvider(provider), "Sign-in failed");
+    return authenticate(() => signInWithProvider(provider, accepted), "Sign-in failed");
   };
 
   const onForgotPassword = async () => {
@@ -246,7 +252,10 @@ export default function Onboarding() {
               accessibilityRole="button"
               style={styles.link}
               disabled={submitting || sendingReset}
-              onPress={() => setMode(mode === "signup" ? "signin" : "signup")}
+              onPress={() => {
+                setAccepted(false);
+                setMode(mode === "signup" ? "signin" : "signup");
+              }}
             >
               <Text style={styles.linkText}>
                 {mode === "signup" ? "Already have an account? Sign in" : "Create an account"}
@@ -257,7 +266,11 @@ export default function Onboarding() {
             <TextInput
               accessibilityLabel="Email"
               value={email}
-              onChangeText={setEmail}
+              onChangeText={value => {
+                setEmail(value);
+                setAccepted(false);
+              }}
+              editable={!submitting}
               autoCapitalize="none"
               autoCorrect={false}
               autoComplete={mode === "signin" ? "username" : "email"}
@@ -269,13 +282,13 @@ export default function Onboarding() {
               accessibilityLabel="Password"
               value={password}
               onChangeText={setPassword}
+              editable={!submitting}
               autoCapitalize="none"
               autoCorrect={false}
               autoComplete={mode === "signup" ? "new-password" : "current-password"}
               secureTextEntry
               style={styles.input}
             />
-            {mode === "signin" && submitButton}
             {mode === "signin" && (
               <Pressable
                 accessibilityRole="button"
@@ -288,7 +301,6 @@ export default function Onboarding() {
             )}
 
             <Text style={styles.consentText}>
-              {mode === "signin" && "For Apple or Google sign-in, confirm below. "}
               Anthropic processes your messages and relevant profile details to help Ember reply.
             </Text>
             <View style={styles.policyLinks}>
@@ -302,15 +314,16 @@ export default function Onboarding() {
             <Pressable
               accessibilityRole="checkbox"
               accessibilityState={{ checked: accepted }}
+              disabled={submitting}
               onPress={() => setAccepted(!accepted)}
               style={styles.checkbox}
             >
               <Ionicons name={accepted ? "checkbox" : "square-outline"} size={22} color={Colors.accent.light} />
               <Text style={[styles.consentText, styles.agreement]}>
-                I’m at least 13 and meet the minimum age in my country. I agree to the Terms of Service and Privacy Policy.
+                I’m at least 18 and meet the minimum age in my country. I agree to the Terms of Service and Privacy Policy.
               </Text>
             </Pressable>
-            {mode === "signup" && submitButton}
+            {submitButton}
 
             <View style={styles.dividerRow}>
               <View style={styles.dividerLine} />

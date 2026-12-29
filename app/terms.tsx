@@ -50,11 +50,11 @@ export default function Terms() {
           </Section>
 
           <Section title="Eligibility">
-            {"You must be at least 13 years old (or the minimum age in your country) to use Hearth."}
+            {"You must be at least 18 years old to use Hearth."}
           </Section>
 
           <Section title="Your account & content">
-            {"You are responsible for keeping your login secure and for the content you enter. Your reflections and conversations are private to your account."}
+            {"You are responsible for keeping your login secure and for the content you enter. If you report a reply, the Hearth team can review that reply."}
           </Section>
 
           <Section title="Acceptable use">

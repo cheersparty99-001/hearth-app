@@ -29,7 +29,7 @@ function screen(path, auth) {
     useState: initial => {
       const key = index++;
       if (!(key in state)) state[key] = initial;
-      return [state[key], value => { state[key] = value; }];
+      return [state[key], value => { state[key] = typeof value === "function" ? value(state[key]) : value; }];
     },
     createElement(type, props, ...children) {
       if (type === "TextInput") fields.push(props);
@@ -54,6 +54,12 @@ function screen(path, auth) {
     "expo-web-browser": { maybeCompleteAuthSession() {}, openAuthSessionAsync: auth.openBrowser },
     "expo-linking": { createURL: path => "hearth://" + path },
     "../lib/supabase": { supabase: { auth } },
+    "../lib/accountDeletion": { deleteAccount: auth.deleteAccount },
+    "../../lib/accountDeletion": { deleteAccount: auth.deleteAccount },
+    "../lib/adultAccess": {
+      hasAdultAccess: auth.hasAdultAccess ?? (async () => false),
+      rememberAdultAccess: auth.rememberAdultAccess ?? (async () => {}),
+    },
     "../lib/recovery-link": { takeRecoveryCode: () => "code" },
     "../lib/recovery": { exchangeRecovery: async () => "temporary", updateRecoveredPassword: auth.update },
     "expo-router": {
@@ -66,6 +72,7 @@ function screen(path, auth) {
     "../context/AuthContext": { useAuth: () => auth },
     "../lib/motion": { useReducedMotion: () => true },
     "../../lib/motion": { useReducedMotion: () => true },
+    "../../lib/adultAccess": { clearAdultAccess: async () => {} },
     "../../context/AuthContext": { useAuth: () => auth },
     "../../lib/supabase": { supabase: { from: () => ({ upsert: auth.save }) } },
     "../constants/colors": { Colors: { accent: {}, bg: {}, text: {} } },
@@ -77,7 +84,7 @@ function screen(path, auth) {
     index = 0;
     fields.length = 0;
     buttons.clear();
-    return api.AuthProvider ? api.AuthProvider({ children: null }).value : api.default();
+    return api.AuthProvider ? api.AuthProvider({ children: null }).value : api.default({ userId: "member" });
   };
   render();
   return { render, buttons, fields, alerts, routes, effects };
@@ -127,8 +134,8 @@ test("provider callbacks require the exact route and unambiguous credentials", a
   const auth = screen("context/AuthContext.tsx", {
     signInWithOAuth: async () => ({ data: { url: "https://example.test" } }),
     openBrowser: async () => ({ type: "success", url }),
-    exchangeCodeForSession: async code => { calls.push(code); return {}; },
-    setSession: async tokens => { calls.push(tokens.access_token); return {}; },
+    exchangeCodeForSession: async code => { calls.push(code); return { data: { session: null } }; },
+    setSession: async tokens => { calls.push(tokens.access_token); return { data: { session: null } }; },
   }).render();
   const callback = "hearth://auth-callback";
   for (url of [
@@ -138,13 +145,13 @@ test("provider callbacks require the exact route and unambiguous credentials", a
     callback + "?code=one#access_token=two&refresh_token=three",
     callback + "#access_token=one&refresh_token=two&refresh_token=three",
   ]) {
-    assert.ok((await auth.signInWithProvider("google")).error);
+    assert.ok((await auth.signInWithProvider("google", true)).error);
   }
   assert.equal(calls.length, 0);
   url = callback + "?code=one";
-  assert.equal((await auth.signInWithProvider("google")).error, null);
+  assert.equal((await auth.signInWithProvider("google", true)).error, null);
   url = callback + "#access_token=two&refresh_token=three";
-  assert.equal((await auth.signInWithProvider("apple")).error, null);
+  assert.equal((await auth.signInWithProvider("apple", true)).error, null);
   assert.deepEqual(calls, ["one", "two"]);
 });
 
@@ -190,12 +197,177 @@ test("a failed password submission unlocks the form and does not send parallel r
   view.fields[0].onChangeText("member@example.test");
   view.fields[1].onChangeText("fixture-only");
   view.render();
+  view.buttons.get("consent").onPress();
+  view.render();
   const press = view.buttons.get("Sign in").onPress;
   await Promise.all([press(), press()]);
   assert.equal(calls, 1);
   assert.equal(view.alerts[0][0], "Sign in failed");
   view.render();
   assert.equal(view.buttons.get("Sign in").disabled, false);
+});
+
+test("email and provider access require adult confirmation, while recovery stays available", async () => {
+  const calls = [];
+  const view = screen("app/onboarding.tsx", {
+    signIn: async () => { calls.push("signin"); return {}; },
+    signUp: async () => { calls.push("signup"); return {}; },
+    signInWithProvider: async () => { calls.push("provider"); return {}; },
+    resetPassword: async () => { calls.push("reset"); return {}; },
+  });
+  view.fields[0].onChangeText("member@example.test");
+  view.fields[1].onChangeText("fixture-only");
+  view.render();
+  for (const label of ["Sign in", "Continue with Apple", "Continue with Google"]) {
+    await view.buttons.get(label).onPress();
+    assert.match(view.alerts.at(-1)[1], /18/);
+  }
+  await view.buttons.get("Forgot password?").onPress();
+  assert.deepEqual(calls, ["reset"]);
+  view.buttons.get("consent").onPress();
+  view.render();
+  await view.buttons.get("Sign in").onPress();
+  view.buttons.get("Create an account").onPress();
+  view.render();
+  await view.buttons.get("Create account").onPress();
+  assert.deepEqual(calls, ["reset", "signin"]);
+  view.buttons.get("consent").onPress();
+  view.render();
+  await view.buttons.get("Create account").onPress();
+  assert.deepEqual(calls, ["reset", "signin", "signup"]);
+});
+
+test("unconfirmed attempts cannot start authentication even when called outside the form", async () => {
+  const calls = [];
+  const auth = screen("context/AuthContext.tsx", {
+    signInWithPassword: () => calls.push("signin"),
+    signUp: () => calls.push("signup"),
+    signInWithOAuth: () => calls.push("provider"),
+  }).render();
+  assert.match((await auth.signIn("member@example.test", "fixture-only", false)).error, /18/);
+  assert.match((await auth.signUp("member@example.test", "fixture-only", false)).error, /18/);
+  assert.match((await auth.signInWithProvider("apple", false)).error, /18/);
+  assert.deepEqual(calls, []);
+});
+
+test("a restored session stays blocked until confirmed and cannot share approval between accounts", async () => {
+  const approved = new Set();
+  let listener;
+  const auth = screen("context/AuthContext.tsx", {
+    onAuthStateChange: fn => {
+      listener = fn;
+      return { data: { subscription: { unsubscribe() {} } } };
+    },
+    getSession: async () => ({ data: { session: null } }),
+    hasAdultAccess: async id => approved.has(id),
+    rememberAdultAccess: async id => { approved.add(id); },
+  });
+  auth.effects[0]();
+  const restore = async id => {
+    listener("SIGNED_IN", { user: { id } });
+    assert.equal(auth.render().session, null);
+    auth.effects.at(-1)();
+    await new Promise(resolve => setImmediate(resolve));
+    return auth.render();
+  };
+  const first = await restore("first");
+  assert.equal(first.pendingUser.id, "first");
+  assert.equal(first.user, null);
+  await first.confirmAdult("first");
+  assert.equal(auth.render().user.id, "first");
+  const second = await restore("second");
+  assert.equal(second.pendingUser.id, "second");
+  assert.equal(second.user, null);
+  await first.confirmAdult("first");
+  assert.equal(auth.render().session, null);
+  assert.equal((await restore("first")).user.id, "first");
+  listener("SIGNED_OUT", null);
+  assert.equal(auth.render().pendingUser, null);
+});
+
+test("failed device storage requires explicit approval again after sign-out", async () => {
+  let listener;
+  const auth = screen("context/AuthContext.tsx", {
+    onAuthStateChange: fn => {
+      listener = fn;
+      return { data: { subscription: { unsubscribe() {} } } };
+    },
+    getSession: async () => ({ data: { session: null } }),
+    hasAdultAccess: async () => { throw new Error("storage unavailable"); },
+    rememberAdultAccess: async () => { throw new Error("storage unavailable"); },
+  });
+  auth.effects[0]();
+  const signIn = async () => {
+    listener("SIGNED_IN", { user: { id: "member" } });
+    auth.render();
+    auth.effects.at(-1)();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(auth.render().session, null);
+    assert.equal(auth.render().pendingUser.id, "member");
+  };
+  await signIn();
+  await auth.render().confirmAdult("member");
+  assert.equal(auth.render().user.id, "member");
+  listener("SIGNED_OUT", null);
+  auth.render();
+  auth.effects.at(-1)();
+  await signIn();
+});
+
+test("native access markers are versioned and account-scoped, web reloads require confirmation", async () => {
+  const values = new Map();
+  const platform = { OS: "ios" };
+  const source = readFileSync(new URL("../lib/adultAccess.ts", import.meta.url), "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  });
+  const api = {};
+  runInNewContext(outputText, {
+    exports: api,
+    require: name => name === "react-native" ? { Platform: platform } : {
+      getItemAsync: async key => values.get(key),
+      setItemAsync: async (key, value) => values.set(key, value),
+      deleteItemAsync: async key => values.delete(key),
+    },
+  });
+  assert.equal(await api.hasAdultAccess("first"), false);
+  await api.rememberAdultAccess("first");
+  assert.equal(await api.hasAdultAccess("first"), true);
+  assert.equal(await api.hasAdultAccess("other"), false);
+  platform.OS = "web";
+  assert.equal(await api.hasAdultAccess("first"), false);
+  await api.rememberAdultAccess("other");
+  assert.equal(values.size, 1);
+  platform.OS = "ios";
+  await api.clearAdultAccess("first");
+  assert.equal(await api.hasAdultAccess("first"), false);
+});
+
+test("an unconfirmed account can access the policies, sign out and request deletion", async () => {
+  const calls = [];
+  const view = screen("components/AdultAccess.tsx", {
+    confirmAdult: async () => calls.push("confirmed"),
+    signOut: async () => { calls.push("signed out"); return {}; },
+    deleteAccount: async userId => {
+      calls.push("delete-account", userId);
+      return true;
+    },
+  });
+  assert.equal(view.buttons.get("Continue").disabled, true);
+  view.buttons.get("Privacy Policy").onPress();
+  view.buttons.get("Terms of Service").onPress();
+  assert.deepEqual(view.routes, ["/privacy", "/terms"]);
+  await view.buttons.get("Continue").onPress();
+  assert.deepEqual(calls, []);
+  await view.buttons.get("Sign Out").onPress();
+  view.buttons.get("Delete Account").onPress();
+  assert.deepEqual(calls, ["signed out"]);
+  await view.alerts.at(-1)[2][1].onPress();
+  assert.deepEqual(calls, ["signed out", "delete-account", "member"]);
+  view.buttons.get("consent").onPress();
+  view.render();
+  await view.buttons.get("Continue").onPress();
+  assert.equal(calls.at(-1), "confirmed");
 });
 
 test("profile failures leave the name editable and let the user retry signing out", async () => {

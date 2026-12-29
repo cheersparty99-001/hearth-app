@@ -3,6 +3,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type { Session, User } from "@supabase/supabase-js";
@@ -10,6 +11,7 @@ import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
 import { supabase } from "../lib/supabase";
 import { requestRecovery } from "../lib/recovery";
+import { hasAdultAccess, rememberAdultAccess } from "../lib/adultAccess";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -35,14 +37,18 @@ interface AuthState {
   session: Session | null;
   user: User | null;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<{ error: string | null }>;
+  pendingUser: User | null;
+  confirmAdult: (userId: string) => Promise<void>;
+  signIn: (email: string, password: string, accepted: boolean) => Promise<{ error: string | null }>;
   signUp: (
     email: string,
-    password: string
+    password: string,
+    accepted: boolean
   ) => Promise<{ error: string | null; needsConfirmation: boolean }>;
   resetPassword: (email: string) => Promise<{ error: string | null }>;
   signInWithProvider: (
-    provider: OAuthProvider
+    provider: OAuthProvider,
+    accepted: boolean
   ) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
 }
@@ -52,48 +58,82 @@ const AuthContext = createContext<AuthState | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [access, setAccess] = useState<{ userId: string; allowed: boolean } | null>(null);
+  const userId = session?.user.id;
+  const currentUser = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     let mounted = true;
     let receivedEvent = false;
+    const updateSession = (next: Session | null) => {
+      currentUser.current = next?.user.id;
+      setSession(next);
+      setLoading(false);
+    };
 
     const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
       if (!mounted || (event === "INITIAL_SESSION" && receivedEvent)) return;
       receivedEvent = true;
-      setSession(s);
-      setLoading(false);
+      updateSession(s);
     });
 
     supabase.auth.getSession().then(({ data, error }) => {
       if (!mounted || receivedEvent) return;
-      setSession(error ? null : data.session);
-      setLoading(false);
+      updateSession(error ? null : data.session);
     }).catch(() => {
       if (!mounted || receivedEvent) return;
-      setSession(null);
-      setLoading(false);
+      updateSession(null);
     });
 
     return () => {
       mounted = false;
+      currentUser.current = undefined;
       sub.subscription.unsubscribe();
     };
   }, []);
 
-  const signIn = async (email: string, password: string) => {
-    const { error } = await supabase.auth.signInWithPassword({
+  useEffect(() => {
+    if (!userId) {
+      setAccess(null);
+      return;
+    }
+    let active = true;
+    const apply = (allowed: boolean) => {
+      if (!active) return;
+      setAccess(current => current?.userId === userId && current.allowed ? current : { userId, allowed });
+    };
+    hasAdultAccess(userId).then(apply, () => apply(false));
+    return () => { active = false; };
+  }, [userId]);
+
+  const confirmAdult = async (id: string) => {
+    try {
+      await rememberAdultAccess(id);
+    } catch {
+      // Explicit approval remains valid for this session only if storage is unavailable.
+    }
+    if (currentUser.current === id) setAccess({ userId: id, allowed: true });
+  };
+
+  const ageError = "Please confirm you are at least 18 and agree to the terms and privacy policy.";
+  const signIn = async (email: string, password: string, accepted: boolean) => {
+    if (!accepted) return { error: ageError };
+    const { data, error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
     });
+    if (!error && data.session) await confirmAdult(data.session.user.id);
     return { error: error?.message ?? null };
   };
 
-  const signUp = async (email: string, password: string) => {
+  const signUp = async (email: string, password: string, accepted: boolean) => {
+    if (!accepted) return { error: ageError, needsConfirmation: false };
     const { data, error } = await supabase.auth.signUp({
       email: email.trim(),
       password,
     });
     if (error) return { error: error.message, needsConfirmation: false };
+    if (data.session) await confirmAdult(data.session.user.id);
     // When email confirmation is required, no session is returned yet.
     return { error: null, needsConfirmation: !data.session };
   };
@@ -107,7 +147,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const signInWithProvider = async (provider: OAuthProvider) => {
+  const signInWithProvider = async (provider: OAuthProvider, accepted: boolean) => {
+    if (!accepted) return { error: ageError };
     const redirectTo = Linking.createURL("auth-callback");
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider,
@@ -130,15 +171,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     // PKCE flow returns ?code=...
     if (code) {
-      const { error: exErr } = await supabase.auth.exchangeCodeForSession(code);
+      const { data: result, error: exErr } = await supabase.auth.exchangeCodeForSession(code);
+      if (!exErr && result.session) await confirmAdult(result.session.user.id);
       return { error: exErr?.message ?? null };
     }
     // Implicit flow returns tokens in the URL fragment.
     if (access_token && refresh_token) {
-      const { error: sErr } = await supabase.auth.setSession({
+      const { data: result, error: sErr } = await supabase.auth.setSession({
         access_token,
         refresh_token,
       });
+      if (!sErr && result.session) await confirmAdult(result.session.user.id);
       return { error: sErr?.message ?? null };
     }
     return { error: "Sign-in did not complete." };
@@ -149,18 +192,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (error) throw error;
   };
 
+  const allowed = !!userId && access?.userId === userId && access.allowed;
+  const checking = !!userId && access?.userId !== userId;
   const value = useMemo<AuthState>(
     () => ({
-      session,
-      user: session?.user ?? null,
-      loading,
+      session: allowed ? session : null,
+      user: allowed ? session?.user ?? null : null,
+      loading: loading || checking,
+      pendingUser: !allowed && !checking ? session?.user ?? null : null,
+      confirmAdult,
       signIn,
       signUp,
       resetPassword,
       signInWithProvider,
       signOut,
     }),
-    [session, loading]
+    [session, loading, allowed, checking]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

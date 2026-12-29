@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src PROJECT_ORIGIN; form-action 'none'; base-uri 'none'">
+  <title>Delete your Hearth account</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./delete-account.mjs"></script>
+</head>
+<body>
+  <main data-project="PROJECT_ORIGIN" data-key="PUBLIC_KEY">
+    <header>Hearth</header>
+    <h1>Delete your account</h1>
+    <p>You can delete your Hearth account here even if you’ve uninstalled the app.</p>
+    <p>Deletion is permanent. It removes your account, profile, questionnaire answers, insights, chats, Ember memory, reports and usage records from Hearth.</p>
+    <section aria-labelledby="account-heading">
+      <h2 id="account-heading">Confirm your identity</h2>
+      <p id="status" role="status" aria-live="polite"></p>
+      <form id="login" method="post" hidden>
+        <label for="email">Email address</label>
+        <input id="email" autocomplete="username" type="email" required>
+        <label for="password">Password</label>
+        <input id="password" autocomplete="current-password" type="password" required>
+        <button type="submit">Review deletion</button>
+      </form>
+      <noscript>Enable JavaScript to verify your account and request deletion.</noscript>
+      <div id="review" hidden>
+        <p>Signed in as <strong id="identity"></strong></p>
+        <label class="choice">
+          <input id="consent" type="checkbox">
+          I understand that deleting this account and its data cannot be undone.
+        </label>
+        <button id="delete" type="button" disabled>Delete account permanently</button>
+      </div>
+      <button id="cancel" class="secondary" type="button" hidden>Cancel</button>
+    </section>
+    <section aria-labelledby="help-heading">
+      <h2 id="help-heading">Can’t sign in?</h2>
+      <div SUPPORT_WARNING_HIDDEN>
+        <p>Email requests are unavailable. You can delete your account above with your Hearth email and password.</p>
+      </div>
+      <div SUPPORT_LINK_HIDDEN>
+        <p>Send a deletion request from the email address linked to your account, if possible. If you no longer have access, ask us for another way to verify your identity. Never send passwords or verification codes.</p>
+        <a href="mailto:SUPPORT_EMAIL?subject=Delete%20my%20Hearth%20account">Request deletion by email</a>
+        <p>SUPPORT_EMAIL</p>
+      </div>
+    </section>
+    <section aria-labelledby="billing-heading">
+      <h2 id="billing-heading">If you have a subscription</h2>
+      <p>Deleting your account does not cancel store billing. Manage your subscription separately through <a href="https://support.apple.com/en-us/118428">Apple</a> or <a href="https://support.google.com/googleplay/answer/7018481">Google Play</a>.</p>
+    </section>
+  </main>
+</body>
+</html>

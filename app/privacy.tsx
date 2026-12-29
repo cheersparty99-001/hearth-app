@@ -53,6 +53,10 @@ export default function Privacy() {
             {"Hearth calculates your wellness profile on your device. Before you send your first message, Hearth asks for permission to share with Anthropic. If you allow it, our server sends your message, recent conversation and any available display name, wellness profile and memory summary to Anthropic for replies. When memory is on, Anthropic also processes recent conversations to update Ember’s memory."}
           </Section>
 
+          <Section title="Reporting a reply">
+            {"If you report an Ember reply, we save the reply reference, your account ID, the reason and the time of the report. The Hearth team can review that reply to improve safety. A report does not include the rest of your conversation. Deleting your account also deletes your reports."}
+          </Section>
+
           <Section title="Daily check-ins">
             {"When memory and sharing are on, Ember can use yesterday’s chat to ask how you’re doing when you open the chat. Hearth prepares this question on your device. It stays out of your chat history. If you choose Not today, this device saves the date of your choice. You can turn check-ins off in Profile under Daily check-ins. This setting is saved on this device."}
           </Section>
@@ -65,8 +69,8 @@ export default function Privacy() {
             {`In Profile, choose Ember memory to review, edit, clear or turn off your saved summary. Changing memory starts a fresh conversation context across your devices. You can still read past chats, but Ember leaves those messages and your earlier wellness profile out of future replies. With memory off, Ember can still use recent messages from the new conversation. Turning it back on starts fresh again.\n\nYou can edit your name in the app and sign out at any time. To stop future sharing on this device, open Profile, choose Ember sharing and tap Stop sharing. You can still read past messages. To resume chatting, you’ll need to grant permission again. To permanently delete your account and stored data, choose Delete Account in Profile. To request access to your data, email ${CONTACT_EMAIL}.`}
           </Section>
 
-          <Section title="Children">
-            {"Hearth is not intended for children under 13 (or the minimum age required in your country)."}
+          <Section title="Age requirement">
+            {"Hearth is for adults aged 18 or older. We ask you to confirm your age without collecting your date of birth or an identity document. Your confirmation is stored on this device."}
           </Section>
 
           <Section title="Changes">
