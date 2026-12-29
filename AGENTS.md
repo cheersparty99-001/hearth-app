@@ -9,13 +9,13 @@ Hearth：英文心理健康 / 自我觉察 App（iOS + Android），森林炉火
 下一阶段：用合作催眠师（已授权）的克隆声音，批量生产约 20 分钟的英文催眠音频。
 
 ## 技术栈（注意版本）
-- **Expo SDK 54**（expo 54.0.x）+ React Native 0.81 + TypeScript strict。
-  查文档看 https://docs.expo.dev/versions/v54.0.0/ ，**不是最新版**。
-- **Expo Router 6**：`app/` 是 Expo Router 的文件路由，**不是 Next.js**。不要加 `"use client"`，不要套 Next.js 的规矩。
+- **Expo SDK 58**（expo 58.1.x）+ React Native 0.88.2 + TypeScript strict。
+  本分支使用 https://docs.expo.dev/versions/v58.0.0/ 的文档。
+- **Expo Router 58.1.x**：`app/` 是 Expo Router 的文件路由，**不是 Next.js**。不要加 `"use client"`，不要套 Next.js 的规矩。
 - 样式只用 `StyleSheet`（不用 Tailwind / NativeWind）。
 - 后端：Supabase（Auth + Postgres + RLS + Edge Function），项目 ref `kckynijiimoztaotkybk`。
 - AI：Anthropic Claude，经 Supabase Edge Function `ember-chat` 代理（key 在服务端），模型 `claude-sonnet-4-6`。
-- 音频：`expo-av`（播放、后台播放）；`react-native-svg`（播放器进度环）。
+- 音频：`expo-audio`（播放、后台播放、锁屏控制）；`react-native-svg`（播放器进度环）。
 - 字体：Literata（标题）+ DM Sans（正文），在 `app/_layout.tsx` 加载，字体名形如 `Literata_700Bold`、`DMSans_400Regular`。
 
 ## 目录
@@ -31,13 +31,14 @@ Hearth：英文心理健康 / 自我觉察 App（iOS + Android），森林炉火
 | `app/(tabs)/insight.tsx` | 画像结果：原型圆图、四维分数条、strengths、growth、引用 |
 | `app/(tabs)/chat.tsx` | Ember 聊天：流式输出、危机免责、注入画像与长期记忆、每 4 轮提炼一次记忆 |
 | `app/(tabs)/meditation.tsx` | 21 首音频列表 + 全屏播放器（圆环进度、±10 秒、上下首、自动下一首、睡眠定时）+ 迷你播放器 |
+| `lib/meditationPlayback.ts` | 播放器生命周期、锁屏控件、切换曲目与睡眠定时 |
 | `app/(tabs)/profile.tsx` | 改名字、统计卡跳转、设置项 |
 | `constants/questions.ts` | 15 题、`DIMENSION_MAP`（a/b/c/d → stress/anxiety/depression/sleep）、`PROFILES`、每日一句 |
 | `constants/colors.ts` | 颜色（新代码从这里取；旧页面还有不少硬编码色值） |
 | `context/AuthContext.tsx` | 登录 / 注册 / 重置密码 / OAuth |
 | `lib/supabase.ts` | Supabase client（session 存 SecureStore） |
 | `lib/claude.ts` | 调 Edge Function：`chatWithEmberStream`（`expo/fetch` 流式）、`updateMemory`、`generateInsight` |
-| `lib/config.ts` | Supabase URL + anon key（gitignore，不进 git）；`lib/config.example.ts` 是模板 |
+| `lib/config.ts` | Supabase 公开客户端配置（gitignore，不进 git）；`lib/config.example.ts` 是模板 |
 | `supabase/00_schema.sql` | 主表（不含 `user_memory`）+ RLS + 注册自动建 profile。用 `if not exists`，**旧表不会补新字段**，所以旧环境还要跑 01 |
 | `supabase/01_insights_scores.sql` | 给旧的 `insights` 表补分数字段（新环境跑 00 就有，可跳过） |
 | `supabase/02_user_memory.sql` | Ember 长期记忆表（已套用，见 HANDOVER） |
@@ -68,12 +69,18 @@ Hearth：英文心理健康 / 自我觉察 App（iOS + Android），森林炉火
 - 每件事做完：类型检查 → 提交 → 推送。提交格式 `feat: …` / `fix: …` / `chore: …`。
 
 ## 验证
+全新检出先按 `.env.example` 在项目根目录的 `.env` 填项目网址和公开客户端凭证，再用 Node 24 执行 `npm run prepare:config`。此命令用 `--env-file-if-exists=.env` 加载本机变量，已有环境变量优先。脚本只复制模板，已有本机配置会保留。
+
+云端构建在安装依赖前自动生成配置。按构建环境设置 `EXPO_PUBLIC_SUPABASE_URL` 和 `EXPO_PUBLIC_SUPABASE_ANON_KEY`，只用公开的 anon 或 publishable 凭证。构建归档排除 `lib/config.ts`，不上传本机配置。
+
+- `preview` 保留苹果模拟器设置。`device` 使用预览环境，安卓生成可侧载安装包，苹果生成已注册设备的内部测试包。苹果云端真机签名需要开发者会员。普通苹果账号可用完整 Xcode 在本机签名。
+
 用 Node 24 跑 `node --test --test-concurrency=2 tests/*.test.mjs`。另外做两步：
 1. `NODE_OPTIONS=--max-old-space-size=3072 npx tsc --noEmit`，**看退出码**（记忆体不足崩掉时，错误行数一样是 0）。
 2. 起开发服务器，在真机 Expo Go 上看。
 
 - 开发服务器：`npx expo start --clear --port 8082`。8081 常被 Edwin 的另一个项目（LK）占用。手机连不上就加 `--tunnel`。用完关掉。
-- **Expo Go 里看不到的东西**：后台播放、自定义启动图、bundle id 等原生配置，要用 EAS dev build 才能验证。
+- **Expo Go 里看不到的东西**：后台播放、自定义启动图、bundle id 等原生配置，要用独立安装包验证。
 
 ## 踩过的坑
 - `node_modules` 会整个消失 → `npm ci --cache <临时目录>`（`~/.npm` 里有 root 拥有的文件，直接装会报 EACCES）。

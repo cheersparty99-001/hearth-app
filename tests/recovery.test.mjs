@@ -28,14 +28,13 @@ test("recovery links keep the code out of navigation and consume it only once", 
   assert.equal(takeRecoveryCode("3"), "new-code");
 });
 
-test("PKCE recovery uses the original device and only the exchanged token can update the password", async () => {
-  const storage = new Map();
-  const calls = [];
-  const api = load("recovery", {
+function recovery(storage, fetch) {
+  let sequence = 0;
+  return load("recovery", {
     "./config": { config: { supabaseUrl: "https://example.test", supabaseAnonKey: "anon" } },
     "expo-linking": { createURL: path => "hearth://" + path },
     "expo-crypto": {
-      getRandomBytesAsync: n => Buffer.alloc(n, 1),
+      getRandomBytesAsync: n => Buffer.alloc(n, ++sequence),
       CryptoDigestAlgorithm: { SHA256: "sha256" },
       CryptoEncoding: { BASE64: "base64" },
       digestStringAsync: (alg, text, opt) => createHash(alg).update(text).digest(opt.encoding),
@@ -45,7 +44,13 @@ test("PKCE recovery uses the original device and only the exchanged token can up
       getItemAsync: key => storage.get(key),
       deleteItemAsync: key => storage.delete(key),
     },
-  }, async (url, init) => {
+  }, fetch);
+}
+
+test("PKCE recovery uses the original device and only the exchanged token can update the password", async () => {
+  const storage = new Map();
+  const calls = [];
+  const api = recovery(storage, async (url, init) => {
     calls.push({ url, ...init, body: JSON.parse(init.body) });
     if (calls.length === 2) return Response.json({});
     return Response.json({ access_token: "temporary" });
@@ -64,6 +69,49 @@ test("PKCE recovery uses the original device and only the exchanged token can up
   assert.equal(await api.updateRecoveredPassword(token, "new-password"), 200);
   assert.equal(calls[3].headers.Authorization, "Bearer temporary");
   assert.equal(calls[3].method, "PUT");
+});
+
+test("a rejected resend restores the previously issued recovery verifier", async () => {
+  const storage = new Map();
+  const original = "01".repeat(32);
+  storage.set("hearth-password-recovery", original);
+  for (const status of [429, 503, 0]) {
+    const api = recovery(storage, async () => {
+      if (!status) throw new Error("Offline");
+      return new Response(null, { status });
+    });
+    await assert.rejects(api.requestRecovery("user@example.test"));
+    assert.equal(storage.get("hearth-password-recovery"), original);
+  }
+  const api = recovery(storage, async (_, init) => {
+    assert.equal(JSON.parse(init.body).code_verifier, original);
+    return Response.json({ access_token: "temporary" });
+  });
+  assert.equal(await api.exchangeRecovery("first-code"), "temporary");
+  assert.equal(storage.size, 0);
+});
+
+test("a late exchange cannot remove a newer request's verifier", async () => {
+  const storage = new Map();
+  const started = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const api = recovery(storage, async (url, init) => {
+    if (url.includes("/recover?")) return Response.json({});
+    if (JSON.parse(init.body).auth_code === "first-code") {
+      started.resolve();
+      await finish.promise;
+    }
+    return Response.json({ access_token: "temporary" });
+  });
+  await api.requestRecovery("user@example.test");
+  const old = api.exchangeRecovery("first-code");
+  await started.promise;
+  await api.requestRecovery("user@example.test");
+  finish.resolve();
+  await old;
+  assert.equal(storage.get("hearth-password-recovery"), "02".repeat(32));
+  assert.equal(await api.exchangeRecovery("second-code"), "temporary");
+  assert.equal(storage.size, 0);
 });
 
 test("confirmed survey scores are visible once, only to the submitting account", () => {

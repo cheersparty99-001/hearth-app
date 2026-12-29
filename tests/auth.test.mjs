@@ -17,8 +17,12 @@ function screen(path, auth) {
   const routes = [];
   const buttons = new Map();
   const fields = [];
+  const effects = [];
   let index;
   const react = {
+    createContext: () => ({ Provider: "Provider" }),
+    useMemo: fn => fn(),
+    useEffect: fn => effects.push(fn),
     useCallback: fn => fn,
     useRef: value => state[index++] ??= { current: value },
     useState: initial => {
@@ -34,7 +38,8 @@ function screen(path, auth) {
           : children.find(child => child?.text)?.text;
         if (label) buttons.set(label, props);
       }
-      return { text: type === "Text" ? children[0] : undefined };
+      if (typeof type === "function") return type(props);
+      return { text: type === "Text" ? children[0] : undefined, value: props?.value };
     },
   };
   const modules = {
@@ -45,6 +50,11 @@ function screen(path, auth) {
       StyleSheet: { create: styles => styles },
       Alert: { alert: (...args) => alerts.push(args) },
     },
+    "expo-web-browser": { maybeCompleteAuthSession() {}, openAuthSessionAsync: auth.openBrowser },
+    "expo-linking": { createURL: path => "hearth://" + path },
+    "../lib/supabase": { supabase: { auth } },
+    "../lib/recovery-link": { takeRecoveryCode: () => "code" },
+    "../lib/recovery": { exchangeRecovery: async () => "temporary", updateRecoveredPassword: auth.update },
     "expo-router": {
       useFocusEffect() {}, useLocalSearchParams: () => ({ mode: "signin" }),
       useRouter: () => ({ replace: route => routes.push(route) }),
@@ -56,16 +66,90 @@ function screen(path, auth) {
     "../../constants/colors": { Colors: { accent: {}, bg: {}, text: {} } },
   };
   const api = {};
-  runInNewContext(outputText, { exports: api, require: name => modules[name] ?? {} });
+  runInNewContext(outputText, { exports: api, require: name => modules[name] ?? {}, URLSearchParams });
   const render = () => {
     index = 0;
     fields.length = 0;
     buttons.clear();
-    api.default();
+    return api.AuthProvider ? api.AuthProvider({ children: null }).value : api.default();
   };
   render();
-  return { render, buttons, fields, alerts, routes };
+  return { render, buttons, fields, alerts, routes, effects };
 }
+
+test("a failed initial session read releases the loading screen", async () => {
+  const view = screen("context/AuthContext.tsx", {
+    onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
+    getSession: async () => { throw new Error("Unavailable"); },
+  });
+  view.effects[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(view.render().loading, false);
+  assert.equal(view.render().session, null);
+});
+
+test("an older session read cannot override a sign-out event", async () => {
+  const read = Promise.withResolvers();
+  let listener;
+  const view = screen("context/AuthContext.tsx", {
+    onAuthStateChange: fn => {
+      listener = fn;
+      return { data: { subscription: { unsubscribe() {} } } };
+    },
+    getSession: () => read.promise,
+  });
+  view.effects[0]();
+  listener("SIGNED_OUT", null);
+  const stale = { user: { id: "member" } };
+  listener("INITIAL_SESSION", stale);
+  read.resolve({ data: { session: stale } });
+  await read.promise;
+  assert.equal(view.render().loading, false);
+  assert.equal(view.render().session, null);
+});
+
+test("provider callbacks require the exact route and unambiguous credentials", async () => {
+  const calls = [];
+  let url;
+  const auth = screen("context/AuthContext.tsx", {
+    signInWithOAuth: async () => ({ data: { url: "https://example.test" } }),
+    openBrowser: async () => ({ type: "success", url }),
+    exchangeCodeForSession: async code => { calls.push(code); return {}; },
+    setSession: async tokens => { calls.push(tokens.access_token); return {}; },
+  }).render();
+  const callback = "hearth://auth-callback";
+  for (url of [
+    callback + "-other?code=ok",
+    callback + "?code=one#code=two",
+    callback + "?code=one&error_code=expired",
+    callback + "?code=one#access_token=two&refresh_token=three",
+    callback + "#access_token=one&refresh_token=two&refresh_token=three",
+  ]) {
+    assert.ok((await auth.signInWithProvider("google")).error);
+  }
+  assert.equal(calls.length, 0);
+  url = callback + "?code=one";
+  assert.equal((await auth.signInWithProvider("google")).error, null);
+  url = callback + "#access_token=two&refresh_token=three";
+  assert.equal((await auth.signInWithProvider("apple")).error, null);
+  assert.deepEqual(calls, ["one", "two"]);
+});
+
+test("two immediate password reset taps only submit once and a failure permits retry", async () => {
+  let calls = 0;
+  const view = screen("app/reset-password.tsx", { update: async () => { calls++; return 503; } });
+  view.effects[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  view.render();
+  for (const field of view.fields) field.onChangeText("fixture-only");
+  view.render();
+  const press = view.buttons.get("Update password").onPress;
+  await Promise.all([press(), press()]);
+  assert.equal(calls, 1);
+  view.render();
+  await view.buttons.get("Update password").onPress();
+  assert.equal(calls, 2);
+});
 
 test("cancelling a provider leaves the user on the form and permits a retry", async () => {
   let calls = 0;

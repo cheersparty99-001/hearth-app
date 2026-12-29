@@ -12,7 +12,7 @@ const messages = [{ role: "user", content: "Hello" }];
 const session = { access_token: "session", user: { id: "member" } };
 const streamHeaders = { "Content-Type": "application/vnd.hearth.ember-stream" };
 
-function setup(session, response) {
+function setup(session, response, canShareWithEmber = async () => true) {
   const calls = [];
   const capture = async (url, init) => {
     calls.push({ url, ...init, body: JSON.parse(init.body) });
@@ -21,7 +21,8 @@ function setup(session, response) {
   const modules = {
     "expo/fetch": { fetch: capture },
     "./config": { config: { supabaseUrl: "https://example.test", supabaseAnonKey: "public" } },
-    "./supabase": { supabase: { auth: { getSession: async () => ({ data: { session } }) } } },
+    "./consent": { canShareWithEmber },
+    "./supabase": { supabase: { auth: { getSession: async () => ({ data: { session: await session } }) } } },
   };
   const api = {};
   runInNewContext(outputText, {
@@ -45,6 +46,18 @@ test("no provider key or direct provider requests in the client", () => {
 test("all operations require a session before sending data", async () => {
   const { api, calls } = setup(null);
   for (const action of actions(api)) await assert.rejects(action, /sign in again/);
+  assert.equal(calls.length, 0);
+});
+
+test("withdrawal during session refresh prevents every provider request", async () => {
+  let release;
+  const refreshing = new Promise(resolve => { release = resolve; });
+  let allowed = true;
+  const { api, calls } = setup(refreshing, undefined, async id => id === "member" && allowed);
+  const pending = actions(api).map(action => assert.rejects(action, /Allow sharing/));
+  allowed = false;
+  release(session);
+  await Promise.all(pending);
   assert.equal(calls.length, 0);
 });
 

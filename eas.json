@@ -13,6 +13,12 @@
       "channel": "preview",
       "ios": { "simulator": true }
     },
+    "device": {
+      "distribution": "internal",
+      "environment": "preview",
+      "ios": { "simulator": false },
+      "android": { "buildType": "apk" }
+    },
     "production": {
       "channel": "production",
       "autoIncrement": true

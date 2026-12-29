@@ -15,6 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "../../constants/colors";
 import { useAuth } from "../../context/AuthContext";
+import { clearEmberSharing } from "../../lib/consent";
 import { clearPendingJourney } from "../../lib/journey";
 import { supabase } from "../../lib/supabase";
 
@@ -110,10 +111,33 @@ export default function Profile() {
     }
   };
 
+  const confirmWithdrawal = () => {
+    if (!user || inFlight.current) return;
+    Alert.alert(
+      "Stop sharing with Anthropic?",
+      "On this device, Ember will ask for permission before your next message. Your saved conversations and memory will remain in Hearth.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Stop sharing",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await clearEmberSharing(user.id);
+              Alert.alert("Sharing turned off", "You can allow sharing again in Ember.");
+            } catch {
+              Alert.alert("Could not save your choice", "Sharing is paused. Please try again.");
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const showAbout = () => {
     Alert.alert(
       "Hearth v1.0",
-      "A quiet space for reflection and gentle self-understanding. Your reflections and conversations remain private to you."
+      "A quiet space for reflection and gentle self-understanding. You control whether Ember can share your conversations with Anthropic."
     );
   };
 
@@ -152,9 +176,13 @@ export default function Profile() {
       });
       if (error || data?.deleted !== true) throw new Error();
       deleted = true;
-      await clearPendingJourney(user.id).catch(() => {
-        Alert.alert("Account deleted", "Could not clear a pending questionnaire on this device.");
-      });
+      const cleared = await Promise.allSettled([
+        clearEmberSharing(user.id),
+        clearPendingJourney(user.id),
+      ]);
+      if (cleared.some(result => result.status === "rejected")) {
+        Alert.alert("Account deleted", "Could not clear all settings on this device.");
+      }
       const { error: logoutError } = await supabase.auth.signOut({ scope: "local" });
       if (logoutError) throw logoutError;
       if (router.canDismiss()) router.dismissAll();
@@ -235,13 +263,7 @@ export default function Profile() {
 
           <Text style={styles.sectionTitle}>Settings</Text>
           <View style={styles.menuCard}>
-            <MenuRow
-              icon="notifications-outline"
-              label="Notifications"
-              onPress={() =>
-                Alert.alert("Notifications", "Reminders are coming soon.")
-              }
-            />
+            <MenuRow icon="chatbubble-outline" label="Ember sharing" onPress={confirmWithdrawal} />
             <Divider />
             <MenuRow
               icon="shield"

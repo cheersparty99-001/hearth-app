@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createClient } from "@supabase/supabase-js";
-import { loadHistory } from "../lib/history.ts";
+import { loadHistory, loadMemoryMessages, saveMemory } from "../lib/history.ts";
 
-function client(failedMethod) {
+const previous = { summary: "A fact", updated_at: "2026-01-01T00:00:00.123456+00:00" };
+const replyTime = "2026-01-01T00:00:00.123457+00:00";
+
+function client(failedMethod, memory = previous, count = 2) {
   return createClient("https://example.test", "test", {
     auth: { persistSession: false, autoRefreshToken: false },
     global: {
@@ -11,10 +14,15 @@ function client(failedMethod) {
         const params = new URL(url).searchParams;
         assert.equal(params.get("user_id"), "eq.member");
         if (options.method === failedMethod) return Response.json({}, { status: 503 });
+        if (new URL(url).pathname.endsWith("/user_memory")) {
+          assert.equal(params.get("select"), "summary,updated_at");
+          return Response.json(memory ? [memory] : []);
+        }
         if (options.method === "HEAD") {
           assert.equal(params.get("role"), "eq.assistant");
           assert.match(options.headers.get("prefer"), /count=exact/);
-          return new Response(null, { headers: { "content-range": "0-17/18" } });
+          assert.equal(params.get("created_at"), memory ? "gt." + memory.updated_at : null);
+          return new Response(null, { headers: { "content-range": "*/" + count } });
         }
         assert.equal(params.get("order"), "created_at.desc,id.desc");
         assert.equal(params.get("limit"), "30");
@@ -28,6 +36,61 @@ test("only the last 30 messages in chronological order and the persisted turn co
   const history = await loadHistory(client(), "member");
   assert.deepEqual(history.messages.map(m => m.id), Array.from({ length: 30 }, (_, i) => i + 7));
   assert.equal(history.turns, 2);
+});
+
+test("reopening with a failed fourth summary preserves the pending turns", async () => {
+  for (const memory of [null, previous]) {
+    const history = await loadHistory(client(null, memory, 4), "member");
+    assert.equal(history.turns, 4);
+    assert.deepEqual(history.memory, memory);
+  }
+  assert.equal((await loadHistory(client(null, previous, 5), "member")).turns, 5);
+  assert.equal((await loadHistory(client(null, { ...previous, updated_at: replyTime }, 0), "member")).turns, 0);
+});
+
+test("memory reloads both devices' messages through the saved reply only", async () => {
+  const rows = [
+    { role: "user", content: "Sent from another device" },
+    { role: "assistant", content: "Current reply" },
+  ];
+  const db = createClient("https://example.test", "test", {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      fetch: async url => {
+        const { pathname, searchParams } = new URL(url);
+        assert.equal(pathname, "/rest/v1/chat_messages");
+        assert.equal(searchParams.get("user_id"), "eq.member");
+        assert.equal(searchParams.get("created_at"), "lte." + replyTime);
+        assert.equal(searchParams.get("order"), "created_at.desc,id.desc");
+        assert.equal(searchParams.get("limit"), "12");
+        return Response.json([...rows].reverse());
+      },
+    },
+  });
+  assert.deepEqual(await loadMemoryMessages(db, "member", replyTime), rows);
+});
+
+test("unchanged summaries advance to the server timestamp without overwriting a newer version", async () => {
+  let current = previous;
+  const db = createClient("https://example.test", "test", {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      fetch: async (url, options) => {
+        const params = new URL(url).searchParams;
+        assert.equal(options.method, "PATCH");
+        assert.equal(params.get("user_id"), "eq.member");
+        const filters = params.getAll("updated_at");
+        assert.deepEqual(filters, ["eq." + previous.updated_at, "lt." + replyTime]);
+        if (filters[0] !== "eq." + current.updated_at) return Response.json([]);
+        current = JSON.parse(options.body);
+        return Response.json([{ user_id: "member" }]);
+      },
+    },
+  });
+  assert.equal(await saveMemory(db, "member", previous, previous.summary, replyTime), true);
+  assert.deepEqual(current, { summary: previous.summary, updated_at: replyTime });
+  assert.equal(await saveMemory(db, "member", previous, "Stale summary", replyTime), false);
+  assert.equal(current.summary, previous.summary);
 });
 
 test("failed queries do not masquerade as an empty conversation", async () => {

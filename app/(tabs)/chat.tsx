@@ -1,3 +1,4 @@
+import { allowEmberSharing, canShareWithEmber } from "../../lib/consent";
 import { mentionsSelfHarm } from "../../lib/crisis";
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -18,7 +19,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "../../constants/colors";
 import { useAuth } from "../../context/AuthContext";
 import { supabase } from "../../lib/supabase";
-import { loadHistory } from "../../lib/history";
+import { loadHistory, loadMemoryMessages, saveMemory, type Memory } from "../../lib/history";
 import {
   EmberError,
   MAX_MESSAGE_LENGTH,
@@ -99,7 +100,6 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
   const [loading, setLoading] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
-  const fallbackName = useRef(email?.split("@")[0] || "");
   const active = useRef(false);
   const busy = useRef(false);
   const [messages, setMessages] = useState<Msg[]>([WELCOME]);
@@ -109,7 +109,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
 
   // Per-user context Ember is given each turn (name + wellness profile + memory)
   const contextRef = useRef<EmberContext>({});
-  const memoryRef = useRef<string>("");
+  const memoryRef = useRef<Memory | null>(null);
   const memoryAvailable = useRef(false);
   const turnsRef = useRef(0);
 
@@ -119,7 +119,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
     setLoading(true);
     setLoadFailed(false);
     (async () => {
-      const [profileResult, history, insightResult, memoryResult] = await Promise.all([
+      const [profileResult, history, insightResult] = await Promise.all([
         supabase.from("profiles").select("name").eq("id", userId).maybeSingle(),
         loadHistory(supabase, userId),
         supabase
@@ -129,21 +129,15 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
           .order("created_at", { ascending: false })
           .limit(1)
           .maybeSingle(),
-        supabase
-          .from("user_memory")
-          .select("summary")
-          .eq("user_id", userId)
-          .maybeSingle(),
       ]);
 
       if (cancelled) return;
-      if (profileResult.error || insightResult.error || memoryResult.error) {
+      if (profileResult.error || insightResult.error || history.memoryError) {
         Alert.alert("Some context is unavailable", "Ember may have less context for this conversation.");
       }
       const prof = profileResult.data;
       const ins = insightResult.data;
-      const mem = memoryResult.data;
-      memoryAvailable.current = !memoryResult.error;
+      memoryAvailable.current = !history.memoryError;
       turnsRef.current = history.turns;
       const loaded: Msg[] = history.messages.map((d) => ({
         id: d.id,
@@ -153,7 +147,12 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       }));
       setMessages([WELCOME, ...loaded]);
 
-      const name = prof?.name || fallbackName.current;
+      // New profiles are seeded with the email prefix. Only share a distinct display name.
+      const displayName = prof?.name?.trim();
+      const name = displayName && !displayName.includes("@") &&
+        displayName.toLowerCase() !== email?.split("@")[0].toLowerCase()
+        ? displayName
+        : undefined;
       let profile = "";
       if (ins) {
         const strengths = Array.isArray(ins.strengths)
@@ -163,9 +162,8 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
         if (strengths) profile += ` Strengths: ${strengths}.`;
         if (ins.growth) profile += ` Growth focus: ${ins.growth}`;
       }
-      const memory = mem?.summary ?? "";
-      memoryRef.current = memory;
-      contextRef.current = { name, profile, memory };
+      memoryRef.current = history.memory;
+      contextRef.current = { name, profile, memory: history.memory?.summary ?? "" };
       setLoading(false);
     })().catch(() => {
       if (!cancelled) {
@@ -176,7 +174,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       cancelled = true;
       active.current = false;
     };
-  }, [userId, loadAttempt]);
+  }, [userId, email, loadAttempt]);
 
   useEffect(() => {
     const t = setTimeout(
@@ -186,9 +184,9 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
     return () => clearTimeout(t);
   }, [messages]);
 
-  const send = async (text: string) => {
+  const send = async (text: string, approved = false) => {
     const trimmed = text.trim();
-    if (!trimmed || loading || busy.current) return;
+    if (!trimmed || loading || busy.current || !active.current) return;
     if (mentionsSelfHarm(trimmed)) {
       Alert.alert("Get immediate support", "If you may hurt yourself or are in immediate danger, call your local emergency services now. Reach out to someone you trust who can stay with you.");
     }
@@ -198,6 +196,33 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
     }
     busy.current = true;
     setSending(true);
+    try {
+      if (approved) await allowEmberSharing(userId);
+      if (!await canShareWithEmber(userId)) {
+        if (active.current && !approved) {
+          Alert.alert(
+            "Share with Anthropic?",
+            "To reply and update Ember’s memory, Anthropic receives your message, recent conversation and any available display name, wellness profile and memory summary. You can stop sharing in Profile.",
+            [
+              { text: "Not now", style: "cancel" },
+              { text: "Allow and send", onPress: () => send(trimmed, true) },
+            ]
+          );
+        }
+        busy.current = false;
+        setSending(false);
+        return;
+      }
+    } catch {
+      if (active.current) Alert.alert("Could not check sharing permission", "Please try again.");
+      busy.current = false;
+      setSending(false);
+      return;
+    }
+    if (!active.current) {
+      busy.current = false;
+      return;
+    }
     let userMsg: Msg;
     try {
       const { data, error } = await supabase.from("chat_messages")
@@ -244,6 +269,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       );
 
     try {
+      if (!active.current) return;
       let acc = "";
       const reply = await chatWithEmberStream(
         history,
@@ -256,10 +282,14 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       );
       setAssistant(reply);
 
+      let replyTime: string;
       try {
-        const { error } = await supabase.from("chat_messages")
-          .insert({ user_id: userId, role: "assistant", content: reply });
-        if (error) throw error;
+        const { data, error } = await supabase.from("chat_messages")
+          .insert({ user_id: userId, role: "assistant", content: reply })
+          .select("created_at")
+          .single();
+        if (error || !data?.created_at) throw new Error();
+        replyTime = data.created_at;
       } catch {
         if (active.current) {
           Alert.alert("Reply may be missing from history", "Copy it before leaving this conversation.");
@@ -269,20 +299,22 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
 
       turnsRef.current += 1;
       if (turnsRef.current >= 4 && active.current && memoryAvailable.current) {
-        const recent = [...history, { role: "assistant" as const, content: reply }].slice(-12);
         try {
-          const summary = await updateMemory(recent, memoryRef.current, userId);
+          const recent = await loadMemoryMessages(supabase, userId, replyTime);
+          if (!await canShareWithEmber(userId) || !active.current) return;
+          const previous = memoryRef.current;
+          const summary = await updateMemory(recent, previous?.summary ?? "", userId);
           if (!active.current) return;
-          if (summary !== memoryRef.current) {
-            const { error } = await supabase.from("user_memory").upsert({
-              user_id: userId,
-              summary,
-              updated_at: new Date().toISOString(),
-            });
-            if (error) throw error;
-            memoryRef.current = summary;
-            contextRef.current = { ...contextRef.current, memory: summary };
+          // An unchanged summary still covers the newly saved replies.
+          if (!await saveMemory(supabase, userId, previous, summary, replyTime)) {
+            memoryAvailable.current = false;
+            if (active.current) {
+              Alert.alert("Memory changed", "Reopen this conversation to refresh Ember’s memory.");
+            }
+            return;
           }
+          memoryRef.current = { summary, updated_at: replyTime };
+          contextRef.current = { ...contextRef.current, memory: summary };
           turnsRef.current = 0;
         } catch {
           if (active.current) {

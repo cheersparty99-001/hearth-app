@@ -1,5 +1,6 @@
 import { fetch as expoFetch } from "expo/fetch";
 import { supabase } from "./supabase";
+import { canShareWithEmber } from "./consent";
 import { config } from "./config";
 
 const FN_URL = `${config.supabaseUrl}/functions/v1/ember-chat`;
@@ -47,6 +48,10 @@ async function request(payload: { type: string; [key: string]: unknown }, expect
   const { data: { session }, error } = await supabase.auth.getSession();
   if (error || !session?.access_token || (expectedUserId !== undefined && session.user?.id !== expectedUserId)) {
     throw new EmberError(401);
+  }
+  // Recheck after session refresh so a withdrawal during sign-in blocks the request.
+  if (!session.user?.id || !await canShareWithEmber(session.user.id)) {
+    throw new Error("Allow sharing in Ember to continue.");
   }
   const res = await expoFetch(FN_URL, {
     method: "POST",

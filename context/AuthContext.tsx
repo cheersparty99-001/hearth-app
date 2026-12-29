@@ -15,10 +15,20 @@ WebBrowser.maybeCompleteAuthSession();
 
 type OAuthProvider = "google" | "apple";
 
-// Extract a query/fragment param from a redirect URL without URLSearchParams.
-function urlParam(url: string, key: string): string | undefined {
-  const m = url.match(new RegExp(`[?#&]${key}=([^&]+)`));
-  return m ? decodeURIComponent(m[1]) : undefined;
+function callbackParams(url: string, redirectTo: string) {
+  const [path, ...parts] = url.split(/[?#]/);
+  if (path !== redirectTo.split(/[?#]/)[0]) return null;
+  let params: URLSearchParams;
+  try {
+    params = new URLSearchParams(parts.join("&"));
+  } catch {
+    return null;
+  }
+  if (params.has("error") || params.has("error_code")) return null;
+  for (const key of ["code", "access_token", "refresh_token"]) {
+    if (params.getAll(key).length > 1) return null;
+  }
+  return params;
 }
 
 interface AuthState {
@@ -45,15 +55,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let mounted = true;
+    let receivedEvent = false;
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (!mounted) return;
-      setSession(data.session ?? null);
+    const { data: sub } = supabase.auth.onAuthStateChange((event, s) => {
+      if (!mounted || (event === "INITIAL_SESSION" && receivedEvent)) return;
+      receivedEvent = true;
+      setSession(s);
       setLoading(false);
     });
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, s) => {
-      setSession(s);
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (!mounted || receivedEvent) return;
+      setSession(error ? null : data.session);
+      setLoading(false);
+    }).catch(() => {
+      if (!mounted || receivedEvent) return;
+      setSession(null);
+      setLoading(false);
     });
 
     return () => {
@@ -102,15 +120,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (result.type === "cancel" || result.type === "dismiss") return { error: null };
     if (result.type !== "success" || !result.url) return { error: "Sign-in did not complete." };
 
+    const params = callbackParams(result.url, redirectTo);
+    if (!params) return { error: "Sign-in did not complete." };
+    const code = params.get("code");
+    const access_token = params.get("access_token");
+    const refresh_token = params.get("refresh_token");
+    if (params.has("code") && (params.has("access_token") || params.has("refresh_token"))) {
+      return { error: "Sign-in did not complete." };
+    }
     // PKCE flow returns ?code=...
-    const code = urlParam(result.url, "code");
     if (code) {
       const { error: exErr } = await supabase.auth.exchangeCodeForSession(code);
       return { error: exErr?.message ?? null };
     }
     // Implicit flow returns tokens in the URL fragment.
-    const access_token = urlParam(result.url, "access_token");
-    const refresh_token = urlParam(result.url, "refresh_token");
     if (access_token && refresh_token) {
       const { error: sErr } = await supabase.auth.setSession({
         access_token,

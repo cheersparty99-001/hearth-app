@@ -20,6 +20,7 @@ function RecoveryForm({ request }: { request?: string }) {
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -37,11 +38,12 @@ function RecoveryForm({ request }: { request?: string }) {
   const close = () => router.replace(session ? "/(tabs)/home" : "/onboarding");
 
   const submit = async () => {
-    if (!token || saving) return;
+    if (!token || submitting.current) return;
     if (password.length < 6 || password !== confirmation) {
       Alert.alert("Check your password", "Use at least six characters and enter the same password twice.");
       return;
     }
+    submitting.current = true;
     setSaving(true);
     try {
       const status = await updateRecoveredPassword(token, password);
@@ -56,6 +58,7 @@ function RecoveryForm({ request }: { request?: string }) {
     } catch {
       Alert.alert("Connection error", "Check your connection and try again.");
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };

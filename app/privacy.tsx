@@ -50,7 +50,7 @@ export default function Privacy() {
           </Section>
 
           <Section title="AI processing">
-            {"Hearth calculates your wellness profile on your device. When you chat with Ember, our server sends recent messages and, when available, your name, profile and memory summary to Anthropic to generate replies. Anthropic also helps summarize recent conversations for Ember’s memory."}
+            {"Hearth calculates your wellness profile on your device. Before you send your first message, Hearth asks for permission to share with Anthropic. If you allow it, our server sends your message, recent conversation and any available display name, wellness profile and memory summary to Anthropic for replies. Anthropic also processes recent conversations to update Ember’s memory."}
           </Section>
 
           <Section title="Not a medical service">
@@ -58,7 +58,7 @@ export default function Privacy() {
           </Section>
 
           <Section title="Your choices">
-            {`You can edit your name in the app and sign out at any time. To permanently delete your account and stored data, choose Delete Account in Profile. To request access to your data, email ${CONTACT_EMAIL}.`}
+            {`You can edit your name in the app and sign out at any time. To stop future sharing on this device, open Profile, choose Ember sharing and tap Stop sharing. You can still read past messages. To resume chatting, you’ll need to grant permission again. To permanently delete your account and stored data, choose Delete Account in Profile. To request access to your data, email ${CONTACT_EMAIL}.`}
           </Section>
 
           <Section title="Children">

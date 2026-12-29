@@ -113,17 +113,6 @@ export default function Meditation() {
     setPlayerOpen(false);
   };
 
-  const onDownload = () => {
-    Alert.alert(
-      "Available offline",
-      "This session ships with the app, so it already plays without a connection."
-    );
-  };
-
-  const onPlaylist = () => {
-    Alert.alert("Playlists", "Saving sessions to playlists is coming soon.");
-  };
-
   const onTimer = () => {
     Alert.alert(
       "Sleep timer",
@@ -313,16 +302,12 @@ export default function Meditation() {
               </Pressable>
             </View>
 
-            {/* Bottom actions */}
+            {/* Offline availability and sleep timer */}
             <View style={styles.actionRow}>
-              <Pressable accessibilityRole="button" style={styles.actionItem} onPress={onDownload}>
-                <Ionicons name="download-outline" size={24} color={Colors.text.primary} />
-                <Text style={styles.actionLabel}>Download</Text>
-              </Pressable>
-              <Pressable accessibilityRole="button" style={styles.actionItem} onPress={onPlaylist}>
-                <Ionicons name="list" size={24} color={Colors.text.primary} />
-                <Text style={styles.actionLabel}>Playlist</Text>
-              </Pressable>
+              <View style={styles.actionItem} accessible accessibilityRole="text" accessibilityLabel="Available offline">
+                <Ionicons name="checkmark-circle-outline" size={24} color={Colors.text.secondary} />
+                <Text style={styles.actionLabel}>Available offline</Text>
+              </View>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={sleepMinutes ? `Sleep timer, ${sleepMinutes} minutes` : "Sleep timer"}
@@ -583,6 +568,7 @@ const styles = StyleSheet.create({
   actionItem: {
     minHeight: 48,
     minWidth: 44,
+    flexShrink: 1,
     alignItems: "center",
     gap: 4,
   },
@@ -590,6 +576,7 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
     fontSize: 14,
     fontFamily: "DMSans_400Regular",
+    textAlign: "center",
   },
   errorText: {
     color: Colors.accent.light,

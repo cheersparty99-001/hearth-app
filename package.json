@@ -41,6 +41,8 @@
     "typescript": "~6.0.3"
   },
   "scripts": {
+    "prepare:config": "node --env-file-if-exists=.env scripts/prepare-config.cjs",
+    "eas-build-pre-install": "node scripts/prepare-config.cjs",
     "start": "expo start",
     "android": "expo start --android",
     "ios": "expo start --ios",
