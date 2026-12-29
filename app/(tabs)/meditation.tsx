@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -9,19 +9,13 @@ import {
   ActivityIndicator,
   Alert,
 } from "react-native";
-import { createAudioPlayer, setAudioModeAsync, type AudioPlayer, type AudioSource } from "expo-audio";
+import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
 import Svg, { Circle } from "react-native-svg";
 import { Colors } from "../../constants/colors";
-
-interface Track {
-  id: number;
-  title: string;
-  day: string;
-  source: AudioSource;
-}
+import { createMeditationPlayback, initialPlayback, type Track } from "../../lib/meditationPlayback";
 
 const TRACKS: Track[] = [
   { id: 1, title: "You Can Rest Now", day: "Day 1", source: require("../../assets/audio/Day 1 今晚你可以休息了.m4a") },
@@ -61,101 +55,15 @@ function formatTime(millis: number): string {
 }
 
 export default function Meditation() {
-  const [activeTrack, setActiveTrack] = useState<Track | null>(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [position, setPosition] = useState(0);
-  const [duration, setDuration] = useState(0);
+  const [state, setState] = useState(initialPlayback);
+  const { activeTrack, isPlaying, position, duration, loading, loadError, sleepMinutes } = state;
   const [barWidth, setBarWidth] = useState(0);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
   const [playerOpen, setPlayerOpen] = useState(false);
-
-  const soundRef = useRef<AudioPlayer | null>(null);
-  const subscriptionRef = useRef<{ remove(): void } | null>(null);
-  const sleepTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [sleepMinutes, setSleepMinutes] = useState<number | null>(null);
-
-  const releasePlayer = () => {
-    subscriptionRef.current?.remove();
-    subscriptionRef.current = null;
-    soundRef.current?.release();
-    soundRef.current = null;
-  };
-
-  useEffect(() => {
-    setAudioModeAsync({
-      playsInSilentMode: true,
-      shouldPlayInBackground: true,
-      interruptionMode: "duckOthers",
-    }).catch(() => setLoadError("Audio settings unavailable."));
-
-    return () => {
-      if (sleepTimerRef.current) clearTimeout(sleepTimerRef.current);
-      releasePlayer();
-    };
-  }, []);
-
-  const loadAndPlay = (track: Track) => {
-    releasePlayer();
-    setActiveTrack(track);
-    setPosition(0);
-    setDuration(0);
-    setIsPlaying(false);
-    setLoadError(null);
-    setLoading(true);
-    try {
-      const sound = createAudioPlayer(track.source, { updateInterval: 500 });
-      soundRef.current = sound;
-      subscriptionRef.current = sound.addListener("playbackStatusUpdate", (status) => {
-        if (soundRef.current !== sound) return;
-        if (status.error) {
-          setLoadError(status.error);
-          setLoading(false);
-          setIsPlaying(false);
-          return;
-        }
-        // The native player can detach the last item as it finishes.
-        if (status.didJustFinish) {
-          const next = TRACKS[TRACKS.findIndex((t) => t.id === track.id) + 1];
-          if (next) {
-            // Let the native status event finish before releasing its player.
-            setTimeout(() => {
-              if (soundRef.current === sound) loadAndPlay(next);
-            }, 0);
-          } else {
-            setIsPlaying(false);
-            setPosition(0);
-            sound.seekTo(0).catch(() => {
-              if (soundRef.current === sound) setLoadError("Could not restart playback.");
-            });
-          }
-          return;
-        }
-        if (!status.isLoaded) return;
-        setLoading(false);
-        setPosition(Number.isFinite(status.currentTime) ? status.currentTime * 1000 : 0);
-        setDuration(Number.isFinite(status.duration) ? status.duration * 1000 : 0);
-        setIsPlaying(status.playing);
-      });
-      sound.play();
-    } catch {
-      releasePlayer();
-      setLoading(false);
-      setLoadError("Please try again.");
-    }
-  };
-
-  const togglePlay = () => {
-    const sound = soundRef.current;
-    if (loading || !activeTrack) return;
-    if (loadError || !sound) {
-      loadAndPlay(activeTrack);
-      return;
-    }
-    if (sound.playing) sound.pause();
-    else if (!sound.isLoaded) loadAndPlay(activeTrack);
-    else sound.play();
-  };
+  const [playback] = useState(() =>
+    createMeditationPlayback(TRACKS, setAudioModeAsync, createAudioPlayer, setState)
+  );
+  useEffect(() => playback.dispose, [playback]);
+  const { load: loadAndPlay, toggle: togglePlay, setSleepTimer } = playback;
 
   const onSelectTrack = (track: Track) => {
     if (activeTrack?.id === track.id && !loadError) {
@@ -168,14 +76,10 @@ export default function Meditation() {
   };
 
   const seekTo = async (target: number) => {
-    const sound = soundRef.current;
-    if (!sound || loading || duration <= 0) return;
     try {
-      await sound.seekTo(target / 1000);
-      if (soundRef.current === sound) setPosition(target);
+      await playback.seekTo(target);
     } catch {
-      // A failed seek does not invalidate the loaded track.
-      if (soundRef.current === sound) Alert.alert("Could not seek", "Please try again.");
+      Alert.alert("Could not seek", "Please try again.");
     }
   };
 
@@ -218,22 +122,6 @@ export default function Meditation() {
 
   const onPlaylist = () => {
     Alert.alert("Playlists", "Saving sessions to playlists is coming soon.");
-  };
-
-  const setSleepTimer = (minutes: number | null) => {
-    if (sleepTimerRef.current) {
-      clearTimeout(sleepTimerRef.current);
-      sleepTimerRef.current = null;
-    }
-    setSleepMinutes(minutes);
-    if (minutes && minutes > 0) {
-      sleepTimerRef.current = setTimeout(() => {
-        soundRef.current?.pause();
-        setIsPlaying(false);
-        setSleepMinutes(null);
-        sleepTimerRef.current = null;
-      }, minutes * 60 * 1000);
-    }
   };
 
   const onTimer = () => {
