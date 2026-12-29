@@ -1,11 +1,11 @@
-import { Ionicons, MaterialIcons } from "@expo/vector-icons";
+import { Ionicons } from "@expo/vector-icons";
 import React, { useCallback, useRef, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, Pressable, Image } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Pressable } from "react-native";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Colors } from "../../constants/colors";
-import { PROFILES, WellnessDimension } from "../../constants/questions";
+import { PROFILES, QUESTIONS, WellnessDimension } from "../../constants/questions";
 import { useAuth } from "../../context/AuthContext";
 import { supabase } from "../../lib/supabase";
 
@@ -33,8 +33,6 @@ const BARS: { key: keyof Scores; label: string }[] = [
   { key: "sleep", label: "Sleep" },
 ];
 
-const QUOTE = "Growth isn't about fixing yourself — it's about understanding yourself.";
-
 function topOf(scores: Scores): WellnessDimension {
   return (Object.entries(scores).sort((a, b) => b[1] - a[1])[0][0]) as WellnessDimension;
 }
@@ -52,7 +50,6 @@ export default function Insight() {
 
   const [profile, setProfile] = useState<ProfileView | null>(null);
   const [loading, setLoading] = useState(true);
-  const [saved, setSaved] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const lastPreview = useRef<string | null>(null);
@@ -147,7 +144,7 @@ export default function Insight() {
         <StatusBar style="light" />
         <SafeAreaView style={styles.safe} edges={["top"]}>
           <View style={styles.empty}>
-            <Text style={styles.emptyText}>Drawing your profile...</Text>
+            <Text style={styles.emptyText}>Loading your profile…</Text>
           </View>
         </SafeAreaView>
       </View>
@@ -160,19 +157,17 @@ export default function Insight() {
         <StatusBar style="light" />
         <SafeAreaView style={styles.safe} edges={["top"]}>
           <View style={styles.empty}>
-            <View style={styles.emptyIcon}>
-              <Ionicons name="leaf" size={52} color={Colors.accent.light} />
-            </View>
             <Text style={styles.emptyTitle}>{loadFailed ? "Profile unavailable" : "No profile yet"}</Text>
             <Text style={styles.emptyText}>
               {loadFailed ? "Check your connection and try again." :
-                "Complete the Wellness Profiler first to see your profile emerge."}
+                "Complete the Wellness Profiler to see your results."}
             </Text>
             <Pressable
               style={styles.talkBtn}
+              accessibilityRole="button"
               onPress={() => loadFailed ? setAttempt((n) => n + 1) : router.push("/(tabs)/crossroads")}
             >
-              <Text style={styles.talkBtnText}>{loadFailed ? "Retry" : "Start Profiler"}</Text>
+              <Text style={styles.talkBtnText}>{loadFailed ? "Retry" : "Start questionnaire"}</Text>
             </Pressable>
           </View>
         </SafeAreaView>
@@ -188,110 +183,58 @@ export default function Insight() {
           contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
-          {/* Header */}
-          <Text style={styles.eyebrow}>YOUR INSIGHT</Text>
-          <Text style={styles.name}>{profile.name}</Text>
-
-          {/* Archetype image */}
-          <View style={styles.archetypeWrap}>
-            <Image
-              source={require("../../assets/images/insight-img-2.png")}
-              style={styles.archetypeImg}
-              resizeMode="cover"
-            />
-          </View>
-
-          <Text style={styles.primaryArea}>
-            Primary area: {profile.dimensionLabel}
-          </Text>
-
+          <Text style={styles.name} accessibilityRole="header">{profile.name}</Text>
+          <Text style={styles.primaryArea}>Main focus: {profile.dimensionLabel}</Text>
           <Text style={styles.description}>{profile.description}</Text>
 
-          {/* Score bars */}
-          <Text style={styles.landscapeLabel}>YOUR WELLNESS LANDSCAPE</Text>
+          <Text style={styles.sectionLabel} accessibilityRole="header">Your answers</Text>
           <View style={styles.bars}>
             {BARS.map((bar) => {
               const score = profile.scores[bar.key];
               const isTop = profile.topDimension === bar.key;
               return (
-                <View key={bar.key} style={styles.barRow}>
-                  <Text style={styles.barLabel}>{bar.label}</Text>
+                <View key={bar.key} accessible accessibilityLabel={`${bar.label}, ${score} of ${QUESTIONS.length}`}>
+                  <View style={styles.barRow}>
+                    <Text style={styles.barLabel}>{bar.label}</Text>
+                    <Text style={styles.barScore}>{score} / {QUESTIONS.length}</Text>
+                  </View>
                   <View style={styles.barContainer}>
                     <View
                       style={[
                         styles.barFill,
                         {
-                          width: `${(score / 15) * 100}%`,
-                          backgroundColor: isTop ? "#C8813A" : "#4A8C4A",
+                          width: `${(score / QUESTIONS.length) * 100}%`,
+                          backgroundColor: isTop ? Colors.accent.light : Colors.secondary,
                         },
                       ]}
                     />
                   </View>
-                  <Text style={styles.barScore}>{score}</Text>
                 </View>
               );
             })}
           </View>
 
-          {/* Strengths */}
           {profile.strengths.length > 0 && (
             <>
-              <Text style={styles.sectionLabel}>YOUR STRENGTHS</Text>
-              <View style={styles.strengthsWrap}>
-                {profile.strengths.map((s, i) => (
-                  <View key={`${s}-${i}`} style={styles.strengthPill}>
-                    <Text style={styles.strengthText}>{s}</Text>
-                  </View>
-                ))}
-              </View>
+              <Text style={styles.sectionLabel} accessibilityRole="header">Your strengths</Text>
+              <Text style={styles.description}>{profile.strengths.join(", ")}</Text>
             </>
           )}
 
-          {/* Growth */}
           {!!profile.growth && (
             <>
-              <Text style={styles.sectionLabel}>GROWTH OPPORTUNITY</Text>
-              <View style={styles.growthCard}>
-                <View style={styles.growthAccent} />
-                <Text style={styles.growthText}>{profile.growth}</Text>
-              </View>
+              <Text style={styles.sectionLabel} accessibilityRole="header">Something to try</Text>
+              <Text style={styles.description}>{profile.growth}</Text>
             </>
           )}
 
-          {/* Quote */}
-          <View style={styles.quoteBlock}>
-            <MaterialIcons
-              name="format-quote"
-              size={32}
-              color="rgba(200,129,58,0.4)"
-            />
-            <Text style={styles.quoteText}>"{QUOTE}"</Text>
-          </View>
-
-          {/* CTAs */}
           <Pressable
             style={styles.talkBtn}
+            accessibilityRole="button"
             onPress={() => router.push("/(tabs)/chat")}
           >
-            <Ionicons
-              name="chatbubble-ellipses"
-              size={18}
-              color={Colors.accent.onPrimary}
-              style={{ marginRight: 8 }}
-            />
+            <Ionicons name="chatbubble-outline" size={20} color={Colors.accent.onPrimary} />
             <Text style={styles.talkBtnText}>Talk to Ember</Text>
-          </Pressable>
-
-          <Pressable style={styles.saveBtn} onPress={() => setSaved((s) => !s)}>
-            <MaterialIcons
-              name={saved ? "bookmark" : "bookmark-border"}
-              size={18}
-              color={Colors.accent.light}
-              style={{ marginRight: 8 }}
-            />
-            <Text style={styles.saveBtnText}>
-              {saved ? "Saved" : "Save Insight"}
-            </Text>
           </Pressable>
         </ScrollView>
       </SafeAreaView>
@@ -302,208 +245,85 @@ export default function Insight() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.bg.primary },
   safe: { flex: 1 },
-  content: {
-    paddingHorizontal: 24,
-    paddingTop: 24,
-    paddingBottom: 60,
-  },
-
-  eyebrow: {
-    color: "#C8813A",
-    fontSize: 11,
-    fontFamily: "DMSans_500Medium",
-    letterSpacing: 2,
-    textAlign: "center",
+  content: { paddingHorizontal: 24, paddingTop: 24, paddingBottom: 32 },
+  name: {
+    color: Colors.text.primary,
+    fontSize: 28,
+    lineHeight: 38,
+    fontFamily: "Literata_600SemiBold",
     marginBottom: 8,
   },
-  name: {
-    color: "#E8A855",
-    fontSize: 28,
-    lineHeight: 36,
-    fontFamily: "Literata_700Bold",
-    textAlign: "center",
-    marginBottom: 20,
-  },
-  archetypeWrap: {
-    alignSelf: "center",
-    width: 200,
-    height: 200,
-    borderRadius: 100,
-    overflow: "hidden",
-    borderWidth: 2,
-    borderColor: "rgba(200,129,58,0.5)",
-    marginBottom: 24,
-    shadowColor: "#C8813A",
-    shadowOpacity: 0.35,
-    shadowRadius: 30,
-    shadowOffset: { width: 0, height: 0 },
-  },
-  archetypeImg: {
-    width: "100%",
-    height: "100%",
-  },
   primaryArea: {
-    color: "#6A946A",
-    fontSize: 14,
-    fontFamily: "DMSans_400Regular",
-    textAlign: "center",
+    color: Colors.accent.light,
+    fontSize: 16,
+    fontFamily: "DMSans_500Medium",
     marginBottom: 16,
   },
   description: {
-    color: "#D4E8D4",
-    fontSize: 15,
-    lineHeight: 24,
+    color: Colors.text.primary,
+    fontSize: 17,
+    lineHeight: 26,
     fontFamily: "DMSans_400Regular",
-    textAlign: "center",
-    marginBottom: 32,
+    marginBottom: 24,
   },
-
-  landscapeLabel: {
-    color: "#6A946A",
-    fontSize: 11,
-    fontFamily: "DMSans_500Medium",
-    letterSpacing: 1.5,
-    marginBottom: 16,
+  sectionLabel: {
+    fontFamily: "Literata_600SemiBold",
+    color: Colors.text.primary,
+    fontSize: 20,
+    lineHeight: 28,
+    marginBottom: 12,
   },
-  bars: {
-    gap: 14,
-    marginBottom: 32,
-  },
+  bars: { gap: 16, marginBottom: 28 },
   barRow: {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "baseline",
+    justifyContent: "space-between",
     gap: 12,
+    marginBottom: 8,
   },
   barLabel: {
-    width: 80,
-    color: "#D4E8D4",
-    fontSize: 13,
+    flex: 1,
+    color: Colors.text.primary,
+    fontSize: 16,
     fontFamily: "DMSans_500Medium",
   },
   barContainer: {
-    flex: 1,
     height: 6,
-    backgroundColor: "#1E3A1E",
+    backgroundColor: Colors.bg.elevated,
     borderRadius: 3,
     overflow: "hidden",
   },
-  barFill: {
-    height: "100%",
-    borderRadius: 3,
-  },
+  barFill: { height: "100%" },
   barScore: {
-    width: 24,
-    color: "#6A946A",
-    fontSize: 12,
-    fontFamily: "DMSans_400Regular",
+    color: Colors.text.secondary,
+    fontSize: 16,
+    fontFamily: "DMSans_500Medium",
     textAlign: "right",
-  },
-
-  sectionLabel: {
-    color: "#6A946A",
-    fontSize: 11,
-    fontFamily: "DMSans_500Medium",
-    letterSpacing: 1.5,
-    marginBottom: 14,
-  },
-  strengthsWrap: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "center",
-    gap: 12,
-    marginBottom: 32,
-  },
-  strengthPill: {
-    backgroundColor: "#243824",
-    borderWidth: 1,
-    borderColor: "#C8813A",
-    borderRadius: 50,
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-  },
-  strengthText: {
-    color: "#D4E8D4",
-    fontSize: 14,
-    fontFamily: "DMSans_500Medium",
-  },
-
-  growthCard: {
-    flexDirection: "row",
-    backgroundColor: "#1E3A1E",
-    borderWidth: 1,
-    borderColor: "#2A4A2A",
-    borderRadius: 16,
-    padding: 16,
-    gap: 14,
-    marginBottom: 36,
-  },
-  growthAccent: {
-    width: 3,
-    borderRadius: 2,
-    backgroundColor: "#C8813A",
-  },
-  growthText: {
-    flex: 1,
-    color: "#D4E8D4",
-    fontSize: 15,
-    lineHeight: 24,
-    fontFamily: "DMSans_400Regular",
-  },
-
-  quoteBlock: {
-    alignItems: "center",
-    marginBottom: 32,
-  },
-  quoteText: {
-    color: "#E8F0E8",
-    fontSize: 18,
-    lineHeight: 28,
-    fontFamily: "Literata_600SemiBold",
-    fontStyle: "italic",
-    textAlign: "center",
-    marginTop: 4,
+    fontVariant: ["tabular-nums"],
   },
   talkBtn: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#C8813A",
-    borderRadius: 50,
-    padding: 16,
-    marginBottom: 12,
-    shadowColor: "#C8813A",
-    shadowOpacity: 0.3,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 8 },
+    gap: 8,
+    backgroundColor: Colors.accent.light,
+    borderRadius: 12,
+    minHeight: 52,
+    padding: 12,
+    marginBottom: 8,
   },
   talkBtnText: {
+    flexShrink: 1,
     color: Colors.accent.onPrimary,
     fontSize: 16,
     fontFamily: "DMSans_600SemiBold",
   },
-  saveBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "#1E3A1E",
-    borderWidth: 1,
-    borderColor: "#6A946A",
-    borderRadius: 50,
-    padding: 16,
-  },
-  saveBtnText: {
-    color: Colors.accent.light,
-    fontSize: 16,
-    fontFamily: "DMSans_600SemiBold",
-  },
-
   empty: {
     flex: 1,
     padding: 24,
     alignItems: "center",
     justifyContent: "center",
   },
-  emptyIcon: { marginBottom: 16 },
   emptyTitle: {
     color: Colors.text.primary,
     fontSize: 22,
@@ -512,7 +332,7 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     color: Colors.text.secondary,
-    fontSize: 15,
+    fontSize: 16,
     textAlign: "center",
     marginBottom: 24,
     maxWidth: 280,

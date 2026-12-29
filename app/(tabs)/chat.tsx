@@ -1,5 +1,5 @@
 import { mentionsSelfHarm } from "../../lib/crisis";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
   View,
@@ -11,8 +11,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
-  ScrollView,
-  Image,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -28,8 +26,6 @@ import {
   updateMemory,
   type EmberContext,
 } from "../../lib/claude";
-
-type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 
 interface Msg {
   id: string;
@@ -48,28 +44,20 @@ const WELCOME: Msg = {
 
 type QuickAction = {
   label: string;
-  icon: IoniconName;
-  iconColor: string;
   prompt: string;
 };
 
 const QUICK_ACTIONS: QuickAction[] = [
   {
     label: "Reflect",
-    icon: "body",
-    iconColor: "#aecfa8",
     prompt: "Help me reflect on what I'm carrying today.",
   },
   {
-    label: "Encourage Me",
-    icon: "heart",
-    iconColor: "#ffb876",
+    label: "Encourage me",
     prompt: "I could use some encouragement right now.",
   },
   {
-    label: "Help Me Calm",
-    icon: "leaf",
-    iconColor: "#fcba65",
+    label: "Help me calm",
     prompt: "Help me find calm. Let's breathe together.",
   },
 ];
@@ -81,6 +69,25 @@ function formatTime(d: Date): string {
   const m = minutes.toString().padStart(2, "0");
   const ampm = hours >= 12 ? "PM" : "AM";
   return `${h}:${m} ${ampm}`;
+}
+
+// Only render complete emphasis pairs. Streaming fragments and saved text stay intact.
+function renderReply(content: string) {
+  const parts: React.ReactNode[] = [];
+  let start = 0;
+  const emphasis = /(^|[^*\\])(\*\*?)([^\s*](?:[^*\n]*[^\s*])?)\2(?!\*)/g;
+  for (const match of content.matchAll(emphasis)) {
+    const offset = match.index + match[1].length;
+    parts.push(content.slice(start, offset));
+    parts.push(
+      <Text key={offset} style={match[2] === "**" ? styles.bold : styles.italic}>
+        {match[3]}
+      </Text>
+    );
+    start = match.index + match[0].length;
+  }
+  parts.push(content.slice(start));
+  return parts;
 }
 
 export default function Chat() {
@@ -293,128 +300,57 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
     }
   };
 
-  const isLastEmber = useMemo(() => {
-    if (messages.length === 0) return -1;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role === "assistant") return i;
-    }
-    return -1;
-  }, [messages]);
-
-  const renderItem = ({ item, index }: { item: Msg; index: number }) => {
-    if (item.role === "assistant") {
-      const focus = index === isLastEmber && index === messages.length - 1;
-      return (
-        <View style={styles.emberRow}>
-          <View style={styles.emberAvatar}>
-            <Ionicons
-              name="flame"
-              size={16}
-              color={Colors.accent.light}
-            />
-          </View>
-          <View
-            style={[
-              styles.bubbleEmber,
-              focus && styles.bubbleEmberFocus,
-            ]}
-          >
-            {item.content === "" ? (
-              <ActivityIndicator color={Colors.accent.light} />
-            ) : (
-              <>
-                <Text selectable style={styles.bubbleText}>{item.content}</Text>
-                <View style={styles.emberMeta}>
-                  {focus && (
-                    <Ionicons
-                      name="heart"
-                      size={12}
-                      color={Colors.accent.light}
-                    />
-                  )}
-                  <View style={{ flex: 1 }} />
-                  <Text style={styles.timestamp}>
-                    {formatTime(item.createdAt)}
-                  </Text>
-                </View>
-              </>
-            )}
-          </View>
-        </View>
-      );
-    }
+  const renderItem = ({ item }: { item: Msg }) => {
+    const assistant = item.role === "assistant";
     return (
-      <View style={styles.userRow}>
-        <View style={styles.bubbleUser}>
-          <Text selectable style={styles.bubbleText}>{item.content}</Text>
-          <View style={styles.userMeta}>
-            <Text style={styles.timestamp}>
-              {formatTime(item.createdAt)}
+      <View style={assistant ? styles.emberRow : styles.userRow}>
+        {item.content === "" ? (
+          <ActivityIndicator accessibilityLabel="Ember is replying" color={Colors.secondary} />
+        ) : (
+          <>
+            <Text selectable style={styles.bubbleText}>
+              {assistant ? renderReply(item.content) : item.content}
             </Text>
-            <Ionicons
-              name="checkmark-done"
-              size={12}
-              color={Colors.accent.light}
-            />
-          </View>
-        </View>
+            {item.id !== "welcome" && (
+              <Text style={styles.timestamp}>{formatTime(item.createdAt)}</Text>
+            )}
+          </>
+        )}
       </View>
     );
   };
+
+  const disabled = loading || sending;
+  const sendDisabled = disabled || !input.trim();
 
   return (
     <View style={styles.root}>
       <StatusBar style="light" />
       <SafeAreaView style={styles.safe} edges={["top"]}>
         <View style={styles.header}>
-          <View style={styles.headerLeft}>
-            <Pressable hitSlop={10}>
-              <Ionicons
-                name="arrow-back"
-                size={24}
-                color={Colors.text.primary}
-              />
-            </Pressable>
-            <View>
-              <View style={styles.headerNameRow}>
-                <Ionicons
-                  name="flame"
-                  size={20}
-                  color={Colors.accent.light}
-                />
-                <Text style={styles.headerName}>Ember</Text>
-              </View>
-              <Text style={styles.headerRole}>Your AI Companion</Text>
-            </View>
-          </View>
-          <View style={styles.headerRight}>
-            <Pressable hitSlop={10}>
-              <Ionicons
-                name="settings-outline"
-                size={22}
-                color={Colors.text.secondary}
-              />
-            </Pressable>
-            <View style={styles.headerAvatar}>
-              <Image
-                source={require("../../assets/images/ember-avatar.png")}
-                style={styles.headerAvatarImg}
-              />
-            </View>
-          </View>
+          <Ionicons name="flame" size={20} color={Colors.accent.light} />
+          <Text accessibilityRole="header" style={styles.headerName}>Ember</Text>
+          <Text style={styles.headerRole}>AI companion</Text>
         </View>
 
         <KeyboardAvoidingView
           style={styles.body}
           behavior={Platform.OS === "ios" ? "padding" : undefined}
-          keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 0}
         >
-          {loadFailed ? (
-            <Pressable style={styles.quickBtn} onPress={() => setLoadAttempt(n => n + 1)}>
-              <Text style={styles.quickLabel}>Could not load messages. Tap to retry.</Text>
-            </Pressable>
-          ) : loading ? (
-            <ActivityIndicator color={Colors.accent.light} />
+          {loadFailed || loading ? (
+            <View style={styles.loadingArea}>
+              {loadFailed ? (
+                <Pressable
+                  accessibilityRole="button"
+                  style={styles.quickBtn}
+                  onPress={() => setLoadAttempt(n => n + 1)}
+                >
+                  <Text style={styles.quickLabel}>Could not load messages. Tap to retry.</Text>
+                </Pressable>
+              ) : (
+                <ActivityIndicator accessibilityLabel="Loading messages" color={Colors.secondary} />
+              )}
+            </View>
           ) : (
             <FlatList
               ref={listRef}
@@ -422,27 +358,25 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
               keyExtractor={(m) => m.id}
               contentContainerStyle={styles.list}
               renderItem={renderItem}
+              keyboardShouldPersistTaps="handled"
             />
           )}
 
           <View style={styles.bottomArea}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.quickActions}
-            >
+            <View style={styles.quickActions}>
               {QUICK_ACTIONS.map((a) => (
                 <Pressable
                   key={a.label}
                   style={styles.quickBtn}
                   onPress={() => send(a.prompt)}
-                  disabled={loading || sending}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled }}
+                  disabled={disabled}
                 >
-                  <Ionicons name={a.icon} size={18} color={a.iconColor} />
                   <Text style={styles.quickLabel}>{a.label}</Text>
                 </Pressable>
               ))}
-            </ScrollView>
+            </View>
 
             <View style={styles.inputShell}>
               <Text style={styles.disclaimer}>
@@ -452,18 +386,22 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
                 <TextInput
                   style={styles.input}
                   placeholder="Message Ember..."
-                  placeholderTextColor="rgba(215, 195, 179, 0.5)"
+                  accessibilityLabel="Message Ember"
+                  placeholderTextColor={Colors.text.muted}
                   value={input}
                   onChangeText={setInput}
                   multiline
-                  editable={!loading && !sending}
+                  editable={!disabled}
                 />
                 <Pressable
                   style={[
                     styles.sendBtn,
-                    (!input.trim() || loading || sending) && styles.sendDisabled,
+                    sendDisabled && styles.sendDisabled,
                   ]}
-                  disabled={!input.trim() || loading || sending}
+                  accessibilityRole="button"
+                  accessibilityLabel="Send message"
+                  accessibilityState={{ disabled: sendDisabled }}
+                  disabled={sendDisabled}
                   onPress={() => send(input)}
                 >
                   <Ionicons
@@ -485,110 +423,49 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.bg.primary },
   safe: { flex: 1 },
   header: {
-    height: 64,
-    paddingHorizontal: 24,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  headerLeft: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  headerNameRow: {
+    minHeight: 60,
+    paddingHorizontal: 20,
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.borderSoft,
   },
   headerName: {
     color: Colors.text.primary,
     fontSize: 24,
-    lineHeight: 28,
+    lineHeight: 32,
     fontFamily: "Literata_600SemiBold",
   },
   headerRole: {
     color: Colors.text.secondary,
     fontSize: 14,
-    opacity: 0.8,
-    fontFamily: "DMSans_500Medium",
-  },
-  headerRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 16,
-  },
-  headerAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "rgba(255, 184, 118, 0.2)",
-    backgroundColor: Colors.bg.elevated,
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-  },
-  headerAvatarImg: {
-    width: "100%",
-    height: "100%",
+    fontFamily: "DMSans_400Regular",
+    flexShrink: 1,
   },
   body: { flex: 1 },
+  loadingArea: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    paddingHorizontal: 20,
+  },
   list: {
-    paddingHorizontal: 24,
-    paddingTop: 24,
-    paddingBottom: 24,
-    gap: 32,
+    paddingHorizontal: 20,
+    paddingVertical: 20,
+    gap: 24,
   },
   emberRow: {
-    flexDirection: "row",
-    gap: 16,
-    maxWidth: "85%",
-    marginBottom: 32,
+    alignSelf: "flex-start",
+    maxWidth: "95%",
   },
   userRow: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    marginBottom: 32,
-  },
-  emberAvatar: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: Colors.bg.secondary,
-    alignItems: "center",
-    justifyContent: "center",
-    flexShrink: 0,
-  },
-  bubbleEmber: {
-    backgroundColor: Colors.chatBubbleEmber,
-    borderTopWidth: 1,
-    borderTopColor: "rgba(212, 232, 212, 0.05)",
-    borderRadius: 12,
-    borderTopLeftRadius: 0,
-    padding: 16,
-    flex: 1,
-    shadowColor: "#000",
-    shadowOpacity: 0.2,
-    shadowRadius: 15,
-    shadowOffset: { width: 4, height: 4 },
-  },
-  bubbleEmberFocus: {
-    borderWidth: 1,
-    borderColor: "rgba(255, 184, 118, 0.2)",
-  },
-  bubbleUser: {
+    alignSelf: "flex-end",
+    maxWidth: "88%",
     backgroundColor: Colors.chatBubbleUser,
-    borderTopWidth: 1,
-    borderTopColor: "rgba(212, 232, 212, 0.08)",
-    borderRadius: 12,
-    borderTopRightRadius: 0,
-    padding: 16,
-    maxWidth: "85%",
-    shadowColor: "#000",
-    shadowOpacity: 0.2,
-    shadowRadius: 15,
-    shadowOffset: { width: -4, height: 4 },
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
   },
   bubbleText: {
     color: Colors.text.primary,
@@ -596,96 +473,78 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     fontFamily: "DMSans_400Regular",
   },
-  emberMeta: {
-    flexDirection: "row",
-    alignItems: "center",
-    marginTop: 8,
-    gap: 4,
-  },
-  userMeta: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    marginTop: 8,
-    gap: 4,
-  },
+  bold: { fontFamily: "DMSans_600SemiBold" },
+  italic: { fontStyle: "italic" },
   timestamp: {
     color: Colors.text.secondary,
-    fontSize: 10,
+    fontSize: 12,
     fontFamily: "DMSans_400Regular",
+    marginTop: 4,
+    alignSelf: "flex-end",
   },
   bottomArea: {
-    paddingBottom: 8,
-  },
-  quickActions: {
-    paddingHorizontal: 24,
-    paddingBottom: 16,
-    gap: 12,
-  },
-  quickBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 9999,
-    backgroundColor: Colors.bg.low,
-    borderWidth: 1,
-    borderColor: "rgba(82, 68, 56, 0.3)",
-  },
-  quickLabel: {
-    color: Colors.text.primary,
-    fontSize: 14,
-    fontFamily: "DMSans_500Medium",
-    letterSpacing: 0.7,
-  },
-  inputShell: {
-    backgroundColor: Colors.glassPanel,
     borderTopWidth: 1,
     borderTopColor: Colors.borderSoft,
-    paddingHorizontal: 24,
-    paddingTop: 12,
-    paddingBottom: 16,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+  },
+  quickActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    columnGap: 8,
+    justifyContent: "space-around",
+  },
+  quickBtn: {
+    minHeight: 44,
+    minWidth: 44,
+    maxWidth: "100%",
+    paddingHorizontal: 4,
+    justifyContent: "center",
+    alignItems: "center",
+    flexShrink: 1,
+  },
+  quickLabel: {
+    color: Colors.secondary,
+    fontSize: 14,
+    fontFamily: "DMSans_500Medium",
+    textAlign: "center",
+  },
+  inputShell: {
+    gap: 8,
   },
   disclaimer: {
-    color: Colors.text.muted,
-    fontSize: 10,
-    lineHeight: 14,
+    color: Colors.text.secondary,
+    fontSize: 12,
+    lineHeight: 18,
     textAlign: "center",
     fontFamily: "DMSans_400Regular",
-    marginBottom: 10,
   },
   inputBar: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: Colors.bg.lowest,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.05)",
-    borderRadius: 16,
-    paddingLeft: 16,
-    paddingRight: 8,
-    paddingVertical: 8,
-    minHeight: 48,
+    backgroundColor: Colors.bg.secondary,
+    borderRadius: 14,
+    paddingLeft: 14,
+    paddingRight: 4,
+    paddingVertical: 4,
+    gap: 8,
   },
   input: {
     flex: 1,
     color: Colors.text.primary,
     fontSize: 16,
     fontFamily: "DMSans_400Regular",
-    paddingVertical: 6,
+    paddingVertical: 8,
+    minHeight: 44,
     maxHeight: 120,
   },
   sendBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
+    width: 44,
+    height: 44,
+    borderRadius: 10,
     backgroundColor: Colors.accent.light,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: Colors.accent.primary,
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 0 },
   },
   sendDisabled: { opacity: 0.5 },
 });

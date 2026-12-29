@@ -5,13 +5,11 @@ import {
   StyleSheet,
   ScrollView,
   Pressable,
-  ImageBackground,
   Image,
   ActivityIndicator,
   Alert,
 } from "react-native";
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer, type AudioSource } from "expo-audio";
-import { LinearGradient } from "expo-linear-gradient";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
@@ -49,10 +47,8 @@ const TRACKS: Track[] = [
   { id: 21, title: "Love and Freedom", day: "Day 21", source: require("../../assets/audio/Day 21 爱与自由.m4a") },
 ];
 
-const TRACK_DESCRIPTION = "A gentle journey back to yourself.";
-
 // Circular art dimensions
-const ART = 260;
+const ART = 224;
 const STROKE = 4;
 const RING_R = (ART - STROKE) / 2; // radius of the progress ring
 const RING_C = 2 * Math.PI * RING_R;
@@ -72,7 +68,6 @@ export default function Meditation() {
   const [barWidth, setBarWidth] = useState(0);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [favorited, setFavorited] = useState(false);
   const [playerOpen, setPlayerOpen] = useState(false);
 
   const soundRef = useRef<AudioPlayer | null>(null);
@@ -282,29 +277,20 @@ export default function Meditation() {
     return (
       <View style={styles.root}>
         <StatusBar style="light" />
-        <LinearGradient
-          colors={["#142014", "#0D1A0D"]}
-          style={StyleSheet.absoluteFill}
-        />
-        <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
-          {/* Top bar */}
+        <SafeAreaView style={styles.safe} edges={["top"]}>
           <View style={styles.playerTopBar}>
-            <Pressable onPress={closePlayer} hitSlop={12}>
-              <Ionicons name="arrow-back" size={24} color="#D4E8D4" />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Back to meditation list"
+              style={styles.control}
+              onPress={closePlayer}
+            >
+              <Ionicons name="arrow-back" size={24} color={Colors.text.primary} />
             </Pressable>
-            <Text style={styles.topBarLabel}>GUIDED MEDITATION</Text>
-            <View style={styles.topBarRight}>
-              <Pressable onPress={() => setFavorited((f) => !f)} hitSlop={10}>
-                <Ionicons
-                  name={favorited ? "heart" : "heart-outline"}
-                  size={22}
-                  color={favorited ? "#C8813A" : "#6A946A"}
-                />
-              </Pressable>
-              <Pressable hitSlop={10}>
-                <Ionicons name="ellipsis-vertical" size={20} color="#6A946A" />
-              </Pressable>
-            </View>
+            <Text style={styles.topBarLabel}>
+              {activeTrack.day} of {TRACKS.length}
+            </Text>
+            <View style={styles.control} />
           </View>
 
           <ScrollView
@@ -323,7 +309,7 @@ export default function Meditation() {
                   cx={ART / 2}
                   cy={ART / 2}
                   r={RING_R}
-                  stroke="rgba(30,58,30,0.9)"
+                  stroke={Colors.secondaryContainer}
                   strokeWidth={STROKE}
                   fill="none"
                 />
@@ -332,7 +318,7 @@ export default function Meditation() {
                   cx={ART / 2}
                   cy={ART / 2}
                   r={RING_R}
-                  stroke="#C8813A"
+                  stroke={Colors.accent.light}
                   strokeWidth={STROKE}
                   fill="none"
                   strokeLinecap="round"
@@ -341,25 +327,19 @@ export default function Meditation() {
                   transform={`rotate(-90 ${ART / 2} ${ART / 2})`}
                 />
                 {/* Position dot */}
-                <Circle cx={dotX} cy={dotY} r={7} fill="#F0C089" />
-                <Circle cx={dotX} cy={dotY} r={4} fill="#C8813A" />
+                <Circle cx={dotX} cy={dotY} r={7} fill={Colors.tertiaryFixed} />
+                <Circle cx={dotX} cy={dotY} r={4} fill={Colors.accent.light} />
               </Svg>
               {loading && (
                 <View style={styles.artLoading}>
-                  <ActivityIndicator size="large" color="#C8813A" />
+                  <ActivityIndicator size="large" color={Colors.accent.light} />
                 </View>
               )}
             </View>
 
-            {/* Title + description */}
-            <Text style={styles.playerBigTitle}>{activeTrack.title}</Text>
-            <Text style={styles.playerDescription}>{TRACK_DESCRIPTION}</Text>
-
-            {/* Track counter + repeated title */}
-            <Text style={styles.trackCounter}>
-              Track {currentIndex + 1} of {TRACKS.length}
+            <Text accessibilityRole="header" style={styles.playerBigTitle}>
+              {activeTrack.title}
             </Text>
-            <Text style={styles.playerChapterTitle}>{activeTrack.title}</Text>
 
             {loadError ? (
               <Text style={styles.errorText}>
@@ -367,18 +347,22 @@ export default function Meditation() {
               </Text>
             ) : null}
 
-            {/* Linear progress */}
             <Pressable
               style={styles.progressBar}
+              accessibilityRole="adjustable"
+              accessibilityLabel="Playback position"
+              accessibilityValue={{ text: `${formatTime(position)} of ${formatTime(duration)}` }}
+              accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+              onAccessibilityAction={({ nativeEvent }) => {
+                if (nativeEvent.actionName === "increment") seekBy(10000);
+                if (nativeEvent.actionName === "decrement") seekBy(-10000);
+              }}
               onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
               onPress={(e) => seek(e.nativeEvent.locationX)}
             >
-              <View
-                style={[
-                  styles.progressFill,
-                  { width: `${progressRatio * 100}%` },
-                ]}
-              />
+              <View style={styles.progressTrack} pointerEvents="none">
+                <View style={[styles.progressFill, { width: `${progressRatio * 100}%` }]} />
+              </View>
             </Pressable>
             <View style={styles.timeRow}>
               <Text style={styles.timeText}>{formatTime(position)}</Text>
@@ -387,62 +371,85 @@ export default function Meditation() {
 
             {/* Controls */}
             <View style={styles.controls}>
-              <Pressable onPress={() => seekBy(-10000)} hitSlop={10}>
-                <MaterialIcons name="replay-10" size={30} color="#D4E8D4" />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Back 10 seconds"
+                style={styles.control}
+                onPress={() => seekBy(-10000)}
+              >
+                <MaterialIcons name="replay-10" size={30} color={Colors.text.primary} />
               </Pressable>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Previous track"
                 onPress={prevTrack}
-                hitSlop={10}
                 disabled={!hasPrev}
-                style={!hasPrev && styles.ctrlDisabled}
+                style={[styles.control, !hasPrev && styles.ctrlDisabled]}
               >
-                <Ionicons name="play-skip-back" size={28} color="#D4E8D4" />
+                <Ionicons name="play-skip-back" size={28} color={Colors.text.primary} />
               </Pressable>
-              <Pressable style={styles.playCircle} onPress={togglePlay}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={isPlaying ? "Pause" : "Play"}
+                accessibilityState={{ busy: loading }}
+                style={styles.playCircle}
+                onPress={togglePlay}
+              >
                 {loading ? (
-                  <ActivityIndicator color="#0D1A0D" />
+                  <ActivityIndicator color={Colors.accent.onPrimary} />
                 ) : (
                   <Ionicons
                     name={isPlaying ? "pause" : "play"}
                     size={32}
-                    color="#0D1A0D"
+                    color={Colors.accent.onPrimary}
                     style={isPlaying ? undefined : { marginLeft: 3 }}
                   />
                 )}
               </Pressable>
               <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Next track"
                 onPress={nextTrack}
-                hitSlop={10}
                 disabled={!hasNext}
-                style={!hasNext && styles.ctrlDisabled}
+                style={[styles.control, !hasNext && styles.ctrlDisabled]}
               >
-                <Ionicons name="play-skip-forward" size={28} color="#D4E8D4" />
+                <Ionicons name="play-skip-forward" size={28} color={Colors.text.primary} />
               </Pressable>
-              <Pressable onPress={() => seekBy(10000)} hitSlop={10}>
-                <MaterialIcons name="forward-10" size={30} color="#D4E8D4" />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Forward 10 seconds"
+                style={styles.control}
+                onPress={() => seekBy(10000)}
+              >
+                <MaterialIcons name="forward-10" size={30} color={Colors.text.primary} />
               </Pressable>
             </View>
 
             {/* Bottom actions */}
             <View style={styles.actionRow}>
-              <Pressable style={styles.actionItem} onPress={onDownload}>
-                <Ionicons name="download-outline" size={24} color="#D4E8D4" />
+              <Pressable accessibilityRole="button" style={styles.actionItem} onPress={onDownload}>
+                <Ionicons name="download-outline" size={24} color={Colors.text.primary} />
                 <Text style={styles.actionLabel}>Download</Text>
               </Pressable>
-              <Pressable style={styles.actionItem} onPress={onPlaylist}>
-                <Ionicons name="list" size={24} color="#D4E8D4" />
+              <Pressable accessibilityRole="button" style={styles.actionItem} onPress={onPlaylist}>
+                <Ionicons name="list" size={24} color={Colors.text.primary} />
                 <Text style={styles.actionLabel}>Playlist</Text>
               </Pressable>
-              <Pressable style={styles.actionItem} onPress={onTimer}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={sleepMinutes ? `Sleep timer, ${sleepMinutes} minutes` : "Sleep timer"}
+                style={styles.actionItem}
+                onPress={onTimer}
+              >
                 <Ionicons
                   name="timer-outline"
                   size={24}
-                  color={sleepMinutes ? "#C8813A" : "#D4E8D4"}
+                  color={sleepMinutes ? Colors.accent.light : Colors.text.primary}
                 />
                 <Text
                   style={[
                     styles.actionLabel,
-                    sleepMinutes ? { color: "#C8813A" } : null,
+                    sleepMinutes ? { color: Colors.accent.light } : null,
                   ]}
                 >
                   {sleepMinutes ? `${sleepMinutes} min` : "Timer"}
@@ -459,28 +466,21 @@ export default function Meditation() {
   return (
     <View style={styles.root}>
       <StatusBar style="light" />
-      <ImageBackground
-        source={require("../../assets/images/meditation-dusk.png")}
-        style={StyleSheet.absoluteFill}
-        imageStyle={styles.bgImage}
-      />
-      <LinearGradient
-        colors={["rgba(0,0,0,0.5)", "rgba(6,13,6,0.85)", "#09160a"]}
-        locations={[0, 0.5, 1]}
-        style={StyleSheet.absoluteFill}
-      />
-
       <SafeAreaView style={styles.safe} edges={["top"]}>
         <View style={styles.headerWrap}>
-          <Text style={styles.title}>Forest Meditation</Text>
-          <Text style={styles.subtitle}>21 days of guided healing</Text>
+          <View style={styles.textBlock}>
+            <Text accessibilityRole="header" style={styles.title}>Forest Meditation</Text>
+            <Text style={styles.subtitle}>{TRACKS.length} guided sessions</Text>
+          </View>
+          <Image
+            source={require("../../assets/images/meditation-dusk.png")}
+            style={styles.headerImage}
+          />
         </View>
 
         <ScrollView
-          contentContainerStyle={[
-            styles.content,
-            activeTrack ? styles.contentWithMini : null,
-          ]}
+          style={styles.safe}
+          contentContainerStyle={styles.content}
           showsVerticalScrollIndicator={false}
         >
           {TRACKS.map((track) => {
@@ -488,19 +488,20 @@ export default function Meditation() {
             return (
               <Pressable
                 key={track.id}
-                style={[styles.card, isActive && styles.cardActive]}
+                accessibilityRole="button"
+                accessibilityLabel={`${track.day}, ${track.title}`}
+                accessibilityState={{ selected: isActive }}
+                style={styles.trackRow}
                 onPress={() => onSelectTrack(track)}
               >
-                <View style={styles.dayBadge}>
-                  <Text style={styles.dayBadgeText}>{track.day}</Text>
-                </View>
-                <Text style={styles.trackTitle} numberOfLines={1}>
+                <Text style={styles.day}>{track.day}</Text>
+                <Text style={[styles.trackTitle, isActive && styles.activeTitle]}>
                   {track.title}
                 </Text>
                 <Ionicons
-                  name={isActive && isPlaying ? "pause-circle" : "play-circle"}
-                  size={32}
-                  color="#C8813A"
+                  name={isActive && isPlaying ? "pause" : "play"}
+                  size={20}
+                  color={isActive ? Colors.accent.light : Colors.secondary}
                 />
               </Pressable>
             );
@@ -508,34 +509,45 @@ export default function Meditation() {
         </ScrollView>
       </SafeAreaView>
 
-      {/* Persistent mini-player (Spotify-style) */}
       {activeTrack && (
-        <Pressable style={styles.miniPlayer} onPress={() => setPlayerOpen(true)}>
+        <View style={styles.miniPlayer}>
           <View style={styles.miniProgressTrack}>
             <View
               style={[styles.miniProgressFill, { width: `${progressRatio * 100}%` }]}
             />
           </View>
           <View style={styles.miniRow}>
-            <Image
-              source={require("../../assets/images/meditation-dusk.png")}
-              style={styles.miniThumb}
-            />
-            <View style={styles.miniInfo}>
-              <Text style={styles.miniTitle} numberOfLines={1}>
-                {activeTrack.title}
-              </Text>
-              <Text style={styles.miniDay}>{activeTrack.day}</Text>
-            </View>
-            <Pressable onPress={togglePlay} hitSlop={12} style={styles.miniPlayBtn}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${activeTrack.title}`}
+              style={styles.miniInfo}
+              onPress={() => setPlayerOpen(true)}
+            >
+              <Image
+                source={require("../../assets/images/meditation-dusk.png")}
+                style={styles.miniThumb}
+              />
+              <View style={styles.textBlock}>
+                <Text style={styles.miniTitle} numberOfLines={1}>
+                  {activeTrack.title}
+                </Text>
+                <Text style={styles.miniDay}>{activeTrack.day}</Text>
+              </View>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={isPlaying ? "Pause" : "Play"}
+              style={styles.control}
+              onPress={togglePlay}
+            >
               <Ionicons
                 name={isPlaying ? "pause" : "play"}
                 size={28}
-                color="#C8813A"
+                color={Colors.accent.light}
               />
             </Pressable>
           </View>
-        </Pressable>
+        </View>
       )}
     </View>
   );
@@ -543,99 +555,67 @@ export default function Meditation() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.bg.primary },
-  bgImage: { opacity: 0.35 },
   safe: { flex: 1 },
-
   headerWrap: {
     paddingHorizontal: 24,
-    paddingTop: 12,
-    paddingBottom: 20,
+    paddingVertical: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 16,
   },
+  textBlock: { flex: 1 },
+  headerImage: { width: 56, height: 56, borderRadius: 12 },
   title: {
-    color: "#E8F0E8",
-    fontSize: 28,
+    color: Colors.text.primary,
+    fontSize: 26,
     fontFamily: "Literata_700Bold",
-    marginBottom: 4,
   },
   subtitle: {
-    color: "#D4E8D4",
+    color: Colors.text.secondary,
     fontSize: 15,
     fontFamily: "DMSans_400Regular",
   },
-
-  content: {
-    paddingHorizontal: 24,
-    paddingBottom: 40,
-    gap: 12,
-  },
-
-  card: {
+  content: { paddingHorizontal: 24, paddingBottom: 16 },
+  trackRow: {
+    minHeight: 60,
     flexDirection: "row",
     alignItems: "center",
-    gap: 14,
-    backgroundColor: "rgba(30, 58, 30, 0.92)",
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: "#2A4A2A",
-    padding: 16,
+    gap: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.borderSoft,
+    paddingVertical: 12,
   },
-  cardActive: {
-    borderColor: "#C8813A",
-  },
-  dayBadge: {
-    backgroundColor: "#243824",
-    borderRadius: 8,
-    padding: 6,
-  },
-  dayBadgeText: {
-    color: "#C8813A",
-    fontSize: 11,
-    fontFamily: "DMSans_500Medium",
+  day: {
+    minWidth: 48,
+    color: Colors.text.secondary,
+    fontSize: 14,
+    fontFamily: "DMSans_400Regular",
   },
   trackTitle: {
     flex: 1,
-    color: "#E8F0E8",
-    fontSize: 15,
+    color: Colors.text.primary,
+    fontSize: 16,
     fontFamily: "DMSans_500Medium",
   },
-
-  // ---- Player ----
+  activeTitle: { color: Colors.accent.light },
   playerTopBar: {
-    height: 56,
-    paddingHorizontal: 20,
+    paddingHorizontal: 16,
+    paddingVertical: 4,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
   topBarLabel: {
-    color: "#6A946A",
-    fontSize: 12,
+    color: Colors.text.secondary,
+    fontSize: 15,
     fontFamily: "DMSans_500Medium",
-    letterSpacing: 2,
-  },
-  topBarRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 18,
   },
   playerContent: {
-    paddingHorizontal: 28,
-    paddingTop: 12,
-    paddingBottom: 130,
+    paddingHorizontal: 24,
+    paddingVertical: 16,
     alignItems: "center",
   },
-  artWrap: {
-    width: ART,
-    height: ART,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 12,
-    marginBottom: 36,
-    shadowColor: "#C8813A",
-    shadowOpacity: 0.35,
-    shadowRadius: 40,
-    shadowOffset: { width: 0, height: 0 },
-  },
+  artWrap: { width: ART, height: ART, marginBottom: 20 },
   artImage: {
     position: "absolute",
     top: 18,
@@ -650,57 +630,36 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   playerBigTitle: {
-    color: "#E8F0E8",
-    fontSize: 26,
+    color: Colors.text.primary,
+    fontSize: 24,
     fontFamily: "Literata_700Bold",
     textAlign: "center",
     marginBottom: 8,
   },
-  playerDescription: {
-    color: "#D4E8D4",
-    fontSize: 15,
-    fontFamily: "DMSans_400Regular",
-    textAlign: "center",
-    lineHeight: 22,
-    marginBottom: 28,
-    maxWidth: 300,
-  },
-  trackCounter: {
-    color: "#6A946A",
-    fontSize: 13,
-    fontFamily: "DMSans_500Medium",
-    textAlign: "center",
-    marginBottom: 4,
-  },
-  playerChapterTitle: {
-    color: "#C8B896",
-    fontSize: 18,
-    fontFamily: "Literata_600SemiBold",
-    textAlign: "center",
-    marginBottom: 28,
-  },
   progressBar: {
     width: "100%",
+    height: 44,
+    justifyContent: "center",
+  },
+  progressTrack: {
     height: 4,
-    backgroundColor: "#1E3A1E",
+    backgroundColor: Colors.secondaryContainer,
     borderRadius: 2,
-    overflow: "hidden",
-    marginBottom: 8,
   },
   progressFill: {
     height: "100%",
-    backgroundColor: "#C8813A",
+    backgroundColor: Colors.accent.light,
     borderRadius: 2,
   },
   timeRow: {
     width: "100%",
     flexDirection: "row",
     justifyContent: "space-between",
-    marginBottom: 28,
+    marginBottom: 16,
   },
   timeText: {
-    color: "#6A946A",
-    fontSize: 13,
+    color: Colors.text.secondary,
+    fontSize: 14,
     fontFamily: "DMSans_400Regular",
   },
   controls: {
@@ -708,100 +667,83 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: 4,
-    marginBottom: 40,
+    marginBottom: 24,
+  },
+  control: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center",
   },
   ctrlDisabled: { opacity: 0.3 },
   playCircle: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: "#C8813A",
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: Colors.accent.light,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: "#C8813A",
-    shadowOpacity: 0.5,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 6 },
   },
   actionRow: {
     width: "100%",
     flexDirection: "row",
     justifyContent: "space-around",
-    borderTopWidth: 1,
-    borderTopColor: "rgba(42,74,42,0.5)",
-    paddingTop: 24,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.borderSoft,
+    paddingTop: 16,
   },
   actionItem: {
+    minHeight: 48,
+    minWidth: 44,
     alignItems: "center",
-    gap: 8,
+    gap: 4,
   },
   actionLabel: {
-    color: "#6A946A",
-    fontSize: 12,
+    color: Colors.text.secondary,
+    fontSize: 14,
     fontFamily: "DMSans_400Regular",
   },
   errorText: {
-    color: "#E07A5F",
-    fontSize: 12,
+    color: Colors.accent.light,
+    fontSize: 14,
     fontFamily: "DMSans_400Regular",
     textAlign: "center",
     marginBottom: 12,
   },
 
-  // ---- Mini-player ----
-  contentWithMini: {
-    paddingBottom: 96,
-  },
-  miniPlayer: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 64,
-    backgroundColor: "#1E3A1E",
-    borderTopWidth: 1,
-    borderTopColor: "#2A4A2A",
-  },
+  miniPlayer: { backgroundColor: Colors.bg.card },
   miniProgressTrack: {
     height: 2,
     width: "100%",
-    backgroundColor: "#2A4A2A",
+    backgroundColor: Colors.secondaryContainer,
   },
   miniProgressFill: {
     height: "100%",
-    backgroundColor: "#C8813A",
+    backgroundColor: Colors.accent.light,
   },
   miniRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    gap: 12,
+  },
+  miniThumb: { width: 44, height: 44, borderRadius: 8 },
+  miniInfo: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 12,
     gap: 12,
   },
-  miniThumb: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-  },
-  miniInfo: {
-    flex: 1,
-  },
   miniTitle: {
-    color: "#E8F0E8",
+    color: Colors.text.primary,
     fontSize: 15,
     fontFamily: "Literata_600SemiBold",
     marginBottom: 1,
   },
   miniDay: {
-    color: "#6A946A",
+    color: Colors.text.secondary,
     fontSize: 12,
     fontFamily: "DMSans_400Regular",
-  },
-  miniPlayBtn: {
-    width: 40,
-    height: 40,
-    alignItems: "center",
-    justifyContent: "center",
   },
 });

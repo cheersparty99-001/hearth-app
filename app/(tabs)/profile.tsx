@@ -23,7 +23,6 @@ type IoniconName = React.ComponentProps<typeof Ionicons>["name"];
 type StatItem = {
   value: number | null;
   label: string;
-  icon: IoniconName;
   route: "/(tabs)/crossroads" | "/(tabs)/insight" | "/(tabs)/chat";
 };
 
@@ -160,44 +159,35 @@ export default function Profile() {
   };
 
   const stats: StatItem[] = [
-    { value: crossroadsCount, label: "Questions", icon: "book", route: "/(tabs)/crossroads" },
-    { value: insightCount, label: "Insights", icon: "bulb", route: "/(tabs)/insight" },
-    { value: chatCount, label: "Messages", icon: "chatbubbles", route: "/(tabs)/chat" },
+    { value: crossroadsCount, label: "Questions", route: "/(tabs)/crossroads" },
+    { value: insightCount, label: "Insights", route: "/(tabs)/insight" },
+    { value: chatCount, label: "Messages", route: "/(tabs)/chat" },
   ];
 
   return (
     <View style={styles.root}>
       <StatusBar style="light" />
       <SafeAreaView style={styles.safe} edges={["top"]}>
-        <View style={styles.header}>
-          <View style={{ width: 24 }} />
-          <Text style={styles.headerBrand}>Hearth</Text>
-          <Pressable hitSlop={10} onPress={openEditName}>
-            <Ionicons name="create-outline" size={22} color={Colors.text.secondary} />
-          </Pressable>
-        </View>
-
-        <ScrollView
-          contentContainerStyle={styles.content}
-          showsVerticalScrollIndicator={false}
-        >
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.content}>
+          <Text style={styles.headerBrand} accessibilityRole="header">Profile</Text>
           <View style={styles.profileBlock}>
-            <View style={styles.avatarOuter}>
-              <View style={styles.avatarInner}>
-                <Ionicons name="person" size={40} color={Colors.accent.light} />
-              </View>
+            <View style={styles.avatar}>
+              <Ionicons name="person" size={24} color={Colors.secondary} />
             </View>
-            <Pressable style={styles.nameRow} onPress={openEditName}>
-              <Text style={styles.name}>{name}</Text>
-              <Ionicons name="pencil" size={16} color={Colors.text.secondary} />
-            </Pressable>
-            <Text style={styles.email}>{user?.email ?? ""}</Text>
-          </View>
-
-          <View style={styles.sectionLabelRow}>
-            <View style={styles.sectionLine} />
-            <Text style={styles.sectionLabel}>YOUR JOURNEY</Text>
-            <View style={styles.sectionLine} />
+            <View style={styles.identity}>
+              <Pressable
+                style={styles.nameRow}
+                onPress={openEditName}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit name, ${name}`}
+              >
+                <Text style={styles.name} numberOfLines={1}>{name}</Text>
+                <Ionicons name="pencil" size={16} color={Colors.text.secondary} />
+              </Pressable>
+              <Text style={styles.email} numberOfLines={1} ellipsizeMode="middle">
+                {user?.email ?? ""}
+              </Text>
+            </View>
           </View>
 
           {loadFailed && (
@@ -210,9 +200,10 @@ export default function Profile() {
               <Pressable
                 key={s.label}
                 style={styles.statCard}
+                accessibilityRole="button"
+                accessibilityLabel={`${s.label}, ${s.value ?? "Unavailable"}`}
                 onPress={() => router.push(s.route)}
               >
-                <Ionicons name={s.icon} size={18} color={Colors.accent.light} />
                 <Text style={styles.statValue}>{s.value ?? "—"}</Text>
                 <Text style={styles.statLabel}>{s.label}</Text>
               </Pressable>
@@ -244,24 +235,11 @@ export default function Profile() {
             <MenuRow icon="bulb" label="About Hearth" onPress={showAbout} />
           </View>
 
-          <View style={styles.aboutCard}>
-            <Ionicons
-              name="flame"
-              size={24}
-              color={Colors.accent.light}
-              style={{ marginBottom: 12 }}
-            />
-            <Text style={styles.aboutText}>
-              Hearth is a quiet space for reflection. Your conversations and
-              insights remain private to you.
-            </Text>
-          </View>
-
-          <Pressable disabled={deleting} style={styles.signOutBtn} onPress={confirmSignOut}>
+          <Pressable accessibilityRole="button" disabled={deleting} style={styles.signOutBtn} onPress={confirmSignOut}>
             <Ionicons name="log-out-outline" size={20} color={Colors.text.secondary} />
             <Text style={styles.signOutText}>Sign Out</Text>
           </Pressable>
-          <Pressable style={styles.signOutBtn} disabled={deleting} onPress={confirmDeletion}>
+          <Pressable accessibilityRole="button" style={styles.signOutBtn} disabled={deleting} onPress={confirmDeletion}>
             <Ionicons name="trash-outline" size={20} color={Colors.accent.light} />
             <Text style={[styles.signOutText, { color: Colors.accent.light }]}>
               {deleting ? "Deleting…" : "Delete Account"}
@@ -315,9 +293,9 @@ function MenuRow({
   onPress?: () => void;
 }) {
   return (
-    <Pressable style={styles.menuRow} onPress={onPress}>
+    <Pressable style={styles.menuRow} accessibilityRole="button" onPress={onPress}>
       <View style={styles.menuIcon}>
-        <Ionicons name={icon} size={18} color={Colors.accent.light} />
+        <Ionicons name={icon} size={20} color={Colors.secondary} />
       </View>
       <Text style={styles.menuLabel}>{label}</Text>
       <View style={{ flex: 1 }} />
@@ -334,140 +312,93 @@ function Divider() {
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.bg.primary },
   safe: { flex: 1 },
-  header: {
-    height: 64,
-    paddingHorizontal: 24,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
+  scroll: { flex: 1 },
   headerBrand: {
-    color: Colors.accent.light,
-    fontSize: 24,
-    lineHeight: 32,
+    color: Colors.text.primary,
+    fontSize: 28,
+    lineHeight: 38,
     fontFamily: "Literata_700Bold",
-    letterSpacing: -0.5,
   },
   content: {
     paddingHorizontal: 24,
-    paddingTop: 16,
-    paddingBottom: 140,
-    gap: 24,
+    paddingVertical: 16,
+    gap: 16,
   },
   profileBlock: {
+    flexDirection: "row",
     alignItems: "center",
-    paddingVertical: 24,
+    gap: 16,
   },
-  avatarOuter: {
-    width: 116,
-    height: 116,
-    borderRadius: 58,
-    borderWidth: 2,
-    borderColor: "rgba(255, 184, 118, 0.2)",
-    padding: 4,
-    marginBottom: 16,
-  },
-  avatarInner: {
-    flex: 1,
-    borderRadius: 999,
+  avatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: Colors.bg.card,
     alignItems: "center",
     justifyContent: "center",
-    shadowColor: Colors.accent.primary,
-    shadowOpacity: 0.15,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 0 },
   },
+  identity: { flex: 1 },
   nameRow: {
     flexDirection: "row",
     alignItems: "center",
+    minHeight: 44,
     gap: 8,
   },
   name: {
+    flex: 1,
     color: Colors.text.primary,
-    fontSize: 28,
-    lineHeight: 36,
-    fontFamily: "Literata_700Bold",
-    letterSpacing: -0.5,
+    fontSize: 20,
+    lineHeight: 28,
+    fontFamily: "Literata_600SemiBold",
   },
   email: {
     color: Colors.text.secondary,
     fontSize: 14,
-    marginTop: 4,
     fontFamily: "DMSans_400Regular",
-    opacity: 0.8,
-  },
-  sectionLabelRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-  },
-  sectionLine: {
-    height: 1,
-    width: 32,
-    backgroundColor: Colors.border,
-  },
-  sectionLabel: {
-    color: Colors.accent.light,
-    fontSize: 14,
-    fontFamily: "DMSans_500Medium",
-    letterSpacing: 2,
-    textTransform: "uppercase",
   },
   statsRow: {
     flexDirection: "row",
-    gap: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.borderSoft,
   },
   statCard: {
     flex: 1,
-    backgroundColor: Colors.glassPanel,
-    borderTopWidth: 1,
-    borderTopColor: Colors.borderSoft,
-    borderRadius: 16,
-    paddingVertical: 20,
-    paddingHorizontal: 12,
+    paddingVertical: 12,
     alignItems: "center",
-    gap: 6,
+    gap: 4,
   },
   statValue: {
-    color: Colors.accent.light,
-    fontSize: 28,
-    lineHeight: 32,
-    fontFamily: "Literata_700Bold",
+    color: Colors.text.primary,
+    fontSize: 24,
+    lineHeight: 30,
+    fontFamily: "Literata_600SemiBold",
   },
   statLabel: {
     color: Colors.text.secondary,
-    fontSize: 12,
+    fontSize: 13,
     fontFamily: "DMSans_500Medium",
-    letterSpacing: 0.6,
-    textTransform: "uppercase",
   },
   sectionTitle: {
     color: Colors.text.primary,
-    fontSize: 24,
-    lineHeight: 32,
+    fontSize: 20,
+    lineHeight: 28,
     fontFamily: "Literata_600SemiBold",
   },
   menuCard: {
-    backgroundColor: Colors.glassPanel,
-    borderTopWidth: 1,
-    borderTopColor: Colors.borderSoft,
-    borderRadius: 16,
-    overflow: "hidden",
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.borderSoft,
   },
   menuRow: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    paddingVertical: 12,
+    minHeight: 48,
     gap: 12,
   },
   menuIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: "rgba(200, 129, 58, 0.15)",
+    width: 24,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -482,17 +413,9 @@ const styles = StyleSheet.create({
     fontFamily: "DMSans_400Regular",
   },
   divider: {
-    height: 1,
-    backgroundColor: "rgba(255,255,255,0.05)",
-    marginLeft: 64,
-  },
-  aboutCard: {
-    backgroundColor: Colors.bg.card,
-    borderRadius: 16,
-    padding: 20,
-    borderWidth: 1,
-    borderColor: "rgba(255, 184, 118, 0.05)",
-    alignItems: "center",
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: Colors.borderSoft,
+    marginLeft: 36,
   },
   aboutText: {
     color: Colors.text.secondary,
@@ -502,21 +425,19 @@ const styles = StyleSheet.create({
     fontFamily: "DMSans_400Regular",
   },
   signOutBtn: {
-    height: 56,
-    borderRadius: 9999,
+    minHeight: 48,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: "rgba(82, 68, 56, 0.5)",
+    borderColor: Colors.borderSoft,
     alignItems: "center",
     justifyContent: "center",
     flexDirection: "row",
     gap: 8,
-    marginTop: 8,
   },
   signOutText: {
     color: Colors.text.secondary,
     fontSize: 15,
     fontFamily: "DMSans_500Medium",
-    letterSpacing: 0.5,
   },
 
   // Edit-name modal

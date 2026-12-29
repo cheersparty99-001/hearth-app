@@ -8,12 +8,10 @@ import {
   Pressable,
   Alert,
   ActivityIndicator,
-  Image,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { LinearGradient } from "expo-linear-gradient";
 import { Colors } from "../../constants/colors";
 import {
   QUESTIONS,
@@ -26,16 +24,6 @@ import { useAuth } from "../../context/AuthContext";
 import { pendingJourney, clearPendingJourney } from "../../lib/journey";
 import { supabase } from "../../lib/supabase";
 
-type MaterialName = React.ComponentProps<typeof MaterialIcons>["name"];
-
-// Each choice maps to a wellness dimension (a/b/c/d) — give each a distinct icon.
-const CHOICE_ICON: Record<ChoiceId, MaterialName> = {
-  a: "eco",
-  b: "local-fire-department",
-  c: "forum",
-  d: "shield",
-};
-
 export default function Crossroads() {
   const router = useRouter();
   const { user } = useAuth();
@@ -43,7 +31,6 @@ export default function Crossroads() {
   const [answers, setAnswers] = useState<Record<number, ChoiceId>>({});
   const [submitting, setSubmitting] = useState(false);
   const inFlight = useRef(false);
-  const [saved, setSaved] = useState(false);
 
   const question = QUESTIONS[index];
   const selected = answers[question.id];
@@ -130,51 +117,42 @@ export default function Crossroads() {
       <StatusBar style="light" />
       <SafeAreaView style={styles.safe} edges={["top"]}>
         <View style={styles.header}>
-          <Pressable onPress={onBack} hitSlop={10} disabled={index === 0 || submitting}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Previous question"
+            onPress={onBack}
+            hitSlop={10}
+            disabled={index === 0 || submitting}
+          >
             <Ionicons
               name="arrow-back"
               size={24}
-              color={index === 0 ? Colors.text.muted : Colors.accent.light}
+              color={index === 0 ? Colors.text.muted : Colors.text.primary}
             />
           </Pressable>
           <Text style={styles.headerTitle}>
             Scenario {index + 1} of {total}
           </Text>
-          <Pressable onPress={() => setSaved((s) => !s)} hitSlop={10}>
-            <MaterialIcons
-              name={saved ? "bookmark" : "bookmark-border"}
-              size={22}
-              color={Colors.accent.light}
-            />
-          </Pressable>
+          <View style={{ width: 24 }} />
         </View>
 
         <View style={styles.progressBlock}>
-          <View style={styles.progressTrack}>
+          <View
+            accessibilityRole="progressbar"
+            accessibilityLabel="Question progress"
+            accessibilityValue={{ min: 0, now: index + 1, max: total }}
+            style={styles.progressTrack}
+          >
             <View style={[styles.progressFill, { width: `${progress * 100}%` }]} />
           </View>
         </View>
 
         <ScrollView
+          key={question.id}
+          style={styles.scroll}
           contentContainerStyle={styles.content}
-          showsVerticalScrollIndicator={false}
         >
-          {/* Forest hero */}
-          <View style={styles.hero}>
-            <Image
-              source={require("../../assets/images/crossroads-forest.png")}
-              style={StyleSheet.absoluteFill}
-              resizeMode="cover"
-            />
-            <LinearGradient
-              colors={["transparent", "transparent", "rgba(13,26,13,0.95)"]}
-              locations={[0, 0.45, 1]}
-              style={StyleSheet.absoluteFill}
-            />
-          </View>
-
-          <Text style={styles.sceneLabel}>Life Scenario</Text>
-          <Text style={styles.scenario}>{question.scenario}</Text>
+          <Text accessibilityRole="header" style={styles.scenario}>{question.scenario}</Text>
 
           <View style={styles.choices}>
             {question.choices.map((c) => {
@@ -182,17 +160,18 @@ export default function Crossroads() {
               return (
                 <Pressable
                   key={c.id}
+                  accessibilityRole="radio"
+                  accessibilityLabel={c.title}
+                  accessibilityState={{ checked: isSel, disabled: submitting }}
                   style={[styles.choice, isSel && styles.choiceSelected]}
                   disabled={submitting}
                   onPress={() => onSelect(c.id as ChoiceId)}
                 >
-                  <View style={[styles.iconBox, isSel && styles.iconBoxSelected]}>
-                    <MaterialIcons
-                      name={CHOICE_ICON[c.id as ChoiceId]}
-                      size={20}
-                      color={isSel ? Colors.accent.light : "#6A946A"}
-                    />
-                  </View>
+                  <MaterialIcons
+                    name={isSel ? "radio-button-checked" : "radio-button-unchecked"}
+                    size={22}
+                    color={isSel ? Colors.accent.light : Colors.text.muted}
+                  />
                   <Text
                     style={[
                       styles.choiceText,
@@ -201,13 +180,6 @@ export default function Crossroads() {
                   >
                     {c.title}
                   </Text>
-                  {isSel && (
-                    <MaterialIcons
-                      name="radio-button-checked"
-                      size={20}
-                      color={Colors.accent.light}
-                    />
-                  )}
                 </Pressable>
               );
             })}
@@ -216,6 +188,9 @@ export default function Crossroads() {
 
         <View style={styles.ctaWrap}>
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={isLast ? "Reveal My Profile" : "Continue"}
+            accessibilityState={{ disabled: !selected || submitting, busy: submitting }}
             style={[styles.cta, !selected && styles.ctaDisabled]}
             disabled={!selected || submitting}
             onPress={onContinue}
@@ -223,16 +198,9 @@ export default function Crossroads() {
             {submitting ? (
               <ActivityIndicator color={Colors.accent.onPrimary} />
             ) : (
-              <>
-                <Text style={styles.ctaText}>
-                  {isLast ? "Reveal My Profile" : "Continue"}
-                </Text>
-                <Ionicons
-                  name="arrow-forward"
-                  size={18}
-                  color={Colors.accent.onPrimary}
-                />
-              </>
+              <Text style={[styles.ctaText, !selected && styles.ctaTextDisabled]}>
+                {isLast ? "Reveal My Profile" : "Continue"}
+              </Text>
             )}
           </Pressable>
         </View>
@@ -245,7 +213,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: Colors.bg.primary },
   safe: { flex: 1 },
   header: {
-    height: 56,
+    minHeight: 56,
     paddingHorizontal: 24,
     flexDirection: "row",
     justifyContent: "space-between",
@@ -253,91 +221,57 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     color: Colors.text.primary,
-    fontSize: 18,
-    fontFamily: "Literata_600SemiBold",
+    fontSize: 15,
+    fontFamily: "DMSans_500Medium",
   },
   progressBlock: {
     paddingHorizontal: 24,
-    paddingTop: 4,
-    paddingBottom: 16,
+    paddingBottom: 8,
   },
   progressTrack: {
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: "#1E3A1E",
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: Colors.bg.elevated,
     overflow: "hidden",
   },
   progressFill: {
     height: "100%",
-    borderRadius: 3,
-    backgroundColor: Colors.accent.primary,
+    borderRadius: 2,
+    backgroundColor: Colors.secondary,
   },
+  scroll: { flex: 1 },
   content: {
     paddingHorizontal: 24,
-    paddingTop: 4,
-    paddingBottom: 140,
-  },
-  hero: {
-    width: "100%",
-    height: 180,
-    borderRadius: 20,
-    overflow: "hidden",
-    marginBottom: 20,
-    backgroundColor: "#1E3A1E",
-  },
-  sceneLabel: {
-    color: Colors.accent.light,
-    fontSize: 22,
-    fontFamily: "Literata_700Bold",
-    textAlign: "center",
-    marginBottom: 12,
+    paddingVertical: 16,
   },
   scenario: {
-    color: Colors.text.secondary,
-    fontSize: 17,
-    lineHeight: 26,
-    fontFamily: "DMSans_400Regular",
-    textAlign: "center",
-    marginBottom: 28,
+    color: Colors.text.primary,
+    fontSize: 24,
+    lineHeight: 34,
+    fontFamily: "Literata_600SemiBold",
+    marginBottom: 24,
   },
   choices: {
-    gap: 14,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: Colors.borderSoft,
   },
   choice: {
-    backgroundColor: "rgba(30, 58, 30, 0.5)",
-    borderWidth: 1.5,
-    borderColor: "rgba(42, 74, 42, 0.7)",
-    borderRadius: 14,
-    paddingVertical: 16,
-    paddingHorizontal: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.borderSoft,
+    minHeight: 64,
+    paddingVertical: 12,
     flexDirection: "row",
     alignItems: "center",
-    gap: 14,
+    gap: 16,
   },
   choiceSelected: {
-    borderColor: Colors.accent.primary,
-    backgroundColor: "rgba(200, 129, 58, 0.12)",
-    shadowColor: Colors.accent.primary,
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 0 },
-  },
-  iconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: "rgba(42, 74, 42, 0.5)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  iconBoxSelected: {
-    backgroundColor: "rgba(200, 129, 58, 0.25)",
+    borderBottomColor: Colors.accent.primary,
   },
   choiceText: {
     flex: 1,
     color: Colors.text.primary,
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 16,
+    lineHeight: 24,
     fontFamily: "DMSans_400Regular",
   },
   choiceTextSelected: {
@@ -345,33 +279,23 @@ const styles = StyleSheet.create({
     fontFamily: "DMSans_500Medium",
   },
   ctaWrap: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 0,
-    padding: 24,
-    paddingTop: 16,
-    backgroundColor: Colors.bg.primary,
+    paddingHorizontal: 24,
+    paddingVertical: 16,
   },
   cta: {
-    backgroundColor: Colors.accent.primary,
-    paddingVertical: 16,
-    paddingHorizontal: 32,
-    borderRadius: 9999,
-    flexDirection: "row",
+    minHeight: 52,
+    backgroundColor: Colors.accent.light,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    shadowColor: Colors.accent.primary,
-    shadowOpacity: 0.3,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 8 },
   },
-  ctaDisabled: { opacity: 0.4 },
+  ctaDisabled: { backgroundColor: Colors.bg.elevated },
   ctaText: {
     color: Colors.accent.onPrimary,
-    fontSize: 15,
+    fontSize: 16,
     fontFamily: "DMSans_600SemiBold",
-    letterSpacing: 0.5,
   },
+  ctaTextDisabled: { color: Colors.text.muted },
 });

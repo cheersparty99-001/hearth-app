@@ -32,21 +32,16 @@ export default function TabsLayout() {
       screenOptions={{
         headerShown: false,
         tabBarStyle: {
-          backgroundColor: "rgba(5, 17, 5, 0.95)",
-          borderTopColor: "rgba(255,255,255,0.05)",
+          backgroundColor: Colors.bg.lowest,
+          borderTopColor: Colors.borderSoft,
           borderTopWidth: 1,
-          height: 68,
-          paddingTop: 8,
-          paddingBottom: 12,
         },
         tabBarLabelStyle: {
           fontSize: 11,
           fontFamily: "DMSans_500Medium",
-          letterSpacing: 0.5,
-          marginTop: 2,
         },
         tabBarActiveTintColor: Colors.accent.light,
-        tabBarInactiveTintColor: "rgba(157, 190, 152, 0.6)",
+        tabBarInactiveTintColor: Colors.text.muted,
       }}
     >
       <Tabs.Screen
