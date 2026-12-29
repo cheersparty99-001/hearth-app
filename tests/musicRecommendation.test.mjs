@@ -4,6 +4,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { mentionsSelfHarm } from "../lib/crisis.ts";
+import { nextTrack } from "../lib/emberActions.ts";
 
 // Use the same extensionless import as the app without loading native audio assets.
 const source = readFileSync(new URL("../lib/musicRecommendation.ts", import.meta.url), "utf8");
@@ -14,6 +15,7 @@ const api = {};
 runInNewContext(outputText, {
   exports: api,
   require: name => {
+    if (name === "./emberActions") return { nextTrack };
     assert.equal(name, "./crisis");
     return { mentionsSelfHarm };
   },
@@ -109,4 +111,15 @@ test("use the supplied durations and do not recommend a track that exceeds the a
   assert.equal(api.recommendMusic("I need music", undefined, [{ id: 5, durationSeconds: 0 }]), undefined);
   const shortTrack = [{ id: 1, durationSeconds: 300 }];
   assert.equal(api.recommendMusic("I can't sleep, only 5 minutes", undefined, shortTrack)?.trackId, 1);
+});
+
+test("a swapped track preserves the original limit and cannot reappear in the same conversation", () => {
+  const first = recommend("我睡不着，只有7分钟");
+  assert.equal(first.limit, 420);
+  const other = api.recommendMusic("我睡不着，只有7分钟", undefined, tracks, [first.trackId]);
+  assert.equal(other.trackId, 5);
+  assert.equal(other.limit, first.limit);
+  assert.equal(api.recommendMusic("我睡不着，只有7分钟", undefined, tracks, [1, 5, 8, 12, 19]), undefined);
+  assert.equal(api.isMusicRequest("No music, please"), false);
+  assert.equal(api.isMusicRequest("I need a song"), true);
 });

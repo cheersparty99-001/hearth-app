@@ -78,7 +78,7 @@ test("if storage fails completely, withdrawal stays blocked in memory and report
 });
 
 // Exercise the actual send callbacks without native views or network requests.
-async function conversation(history = []) {
+async function conversation(history = [], initialMemory = null) {
   const { open, store } = storage();
   const consent = open();
   const alerts = [];
@@ -96,7 +96,13 @@ async function conversation(history = []) {
   let index;
   let draft;
   let send;
-  let quick;
+  let modeButtons;
+  let feedback;
+  let footer;
+  let memory = initialMemory;
+  let beforeInsert;
+  const sent = [];
+  const saved = [];
   let suggest;
   let play;
   let list;
@@ -111,11 +117,14 @@ async function conversation(history = []) {
     },
     useRef: value => state[index++] ??= { current: value },
     useEffect: effect => effects.push(effect),
+    useCallback: callback => callback,
     createElement(type, props) {
       if (type === "FlatList") list = props;
       if (props?.accessibilityLabel === "Message Ember") draft = props;
       if (props?.accessibilityLabel === "Send message") send = props.onPress;
-      if (props?.key === "Reflect") quick = props.onPress;
+      if (type === "ModeButtons") modeButtons = props;
+      if (type === "MusicFeedback") feedback = props;
+      if (type === "ClosingActions") footer = props;
       if (props?.accessibilityLabel === "Suggest music") suggest = props;
       if (props?.accessibilityLabel?.startsWith("Play ")) play = props;
       if (typeof type === "function" && props?.music) type(props);
@@ -131,8 +140,11 @@ async function conversation(history = []) {
       Platform: { OS: "ios" },
       StyleSheet: { create: styles => styles },
     },
-    "expo-router": { router: { navigate: path => playback.push(path) } },
+    "expo-router": { useFocusEffect() {}, router: { navigate: path => playback.push(path) } },
+    "../../components/EmberActions": { ModeButtons: "ModeButtons", MusicFeedback: "MusicFeedback", ClosingActions: "ClosingActions" },
+    "../../lib/emberActions": load("lib/emberActions.ts", {}),
     "../../lib/musicRecommendation": load("lib/musicRecommendation.ts", {
+      "./emberActions": load("lib/emberActions.ts", {}),
       "./crisis": load("lib/crisis.ts", {}),
     }),
     "../../lib/meditationTracks": load("lib/meditationTracks.ts", {}),
@@ -146,12 +158,19 @@ async function conversation(history = []) {
     "../../lib/chatScroll": { createChatScroll: scroll => createChatScroll(scroll, schedule, cancel) },
     "../../lib/crisis": { mentionsSelfHarm: () => false },
     "../../lib/history": {
-      loadHistory: async () => ({ messages: history, turns: 3, memory: null, memoryError: false }),
+      loadHistory: async () => ({ messages: history, turns: 3, memory, memoryError: false }),
+      readMemory: async () => memory,
+      filterContext: load("lib/history.ts", {}).filterContext,
+      changeMemory: async (client, user, previous, action, text) => {
+        saved.push({ user, action, text });
+        return { enabled: true, summary: text, revision: 1 };
+      },
     },
     "../../lib/claude": {
       EmberError: class extends Error {},
       MAX_MESSAGE_LENGTH: 4000,
-      chatWithEmberStream: async (_, delta, context) => {
+      chatWithEmberStream: async (messages, delta, context) => {
+        sent.push(messages);
         requests.push(context);
         await onReply?.(delta);
         return "Reply";
@@ -167,7 +186,11 @@ async function conversation(history = []) {
             order() { return this; },
             limit() { return this; },
             maybeSingle: async () => ({ data: table === "profiles" ? { name: "private" } : null }),
-            insert(row) { writes.push(row); return this; },
+            insert(row) {
+              if (beforeInsert?.(row)) return { select() { return this; }, single: async () => ({ error: { code: "40001" } }) };
+              writes.push(row);
+              return this;
+            },
             single: async () => ({ data: { id: String(writes.length), created_at: "2026-01-01T00:00:00Z" } }),
           };
         },
@@ -183,6 +206,8 @@ async function conversation(history = []) {
     const screen = chat.default();
     screen.type(screen.props);
     play = undefined;
+    feedback = undefined;
+    effects.at(-1)();
     for (const item of list?.data ?? []) {
       const row = list.renderItem({ item });
       row.type(row.props);
@@ -198,7 +223,17 @@ async function conversation(history = []) {
     list: () => list,
     draft: () => draft,
     send: () => send(),
-    quick: () => quick(),
+    mode: () => modeButtons,
+    feedback: () => feedback,
+    footer: () => footer,
+    saved, sent,
+    setMemory: value => { memory = value; },
+    beforeInsert: fn => { beforeInsert = fn; },
+    quick: () => {
+      draft.onChangeText("Help me reflect");
+      render();
+      return send();
+    },
     suggest: () => suggest,
     play: () => play,
     playback,
@@ -299,7 +334,7 @@ test("restored chats only offer music on request for the latest eligible pair", 
 test("an urgent situation in this or the preceding turn blocks both music paths", async () => {
   const view = await conversation();
   await view.consent.allowEmberSharing("a");
-  for (const text of ["我有危险，睡不着", "我想听音乐"]) {
+  for (const text of ["我有危险，睡不着", "我想听音乐", "睡不着", "我好孤独"]) {
     view.draft().onChangeText(text);
     view.render();
     await view.send();
@@ -364,7 +399,7 @@ test("streaming batches a burst into a single frame and cancels stale frames on 
   assert.equal(view.list().data.at(-1).content, "Reply");
 });
 
-test("declining keeps the draft, and quick actions also require explicit consent", async () => {
+test("declining keeps the draft, and mode selection does not bypass consent", async () => {
   const view = await conversation();
   view.draft().onChangeText("My draft");
   view.render();
@@ -372,7 +407,10 @@ test("declining keeps the draft, and quick actions also require explicit consent
   assert.equal(view.alerts[0][2][0].style, "cancel");
   view.render();
   assert.equal(view.draft().value, "My draft");
-  await view.quick();
+  view.mode().onSelect("reflect");
+  view.render();
+  assert.equal(view.alerts.length, 1);
+  await view.send();
   assert.equal(view.alerts.length, 2);
   assert.equal(view.requests.length, 0);
   assert.equal(view.writes.length, 0);
@@ -397,6 +435,135 @@ test("a storage read or write failure prevents sending", async () => {
   await view.alerts[1][2][1].onPress();
   assert.equal(view.requests.length, 0);
   assert.equal(view.writes.length, 0);
+});
+
+test("listen persists across turns, switches on request and does not send a mode selection", async () => {
+  const view = await conversation();
+  await view.consent.allowEmberSharing("a");
+  view.mode().onSelect("listen");
+  view.render();
+  assert.equal(view.requests.length, 0);
+  for (const text of ["I'm lonely", "I can't sleep", "帮我理清这件事"]) {
+    view.draft().onChangeText(text);
+    view.render();
+    await view.send();
+    view.render();
+    assert.equal(view.play(), undefined);
+  }
+  assert.deepEqual(view.requests.filter(item => item !== "memory").map(item => item.mode), ["listen", "listen", "reflect"]);
+});
+
+test("feedback changes the current card without writing history or exceeding the time limit", async () => {
+  const view = await conversation();
+  await view.consent.allowEmberSharing("a");
+  view.draft().onChangeText("I can't sleep, 7 minutes");
+  view.render();
+  await view.send();
+  view.render();
+  view.feedback().onLike();
+  view.render();
+  assert.equal(view.feedback().liked, true);
+  view.feedback().onSwap();
+  view.render();
+  assert.equal(view.play().accessibilityLabel, "Play Hold Yourself Gently, 6:40");
+  assert.equal(view.feedback().liked, false);
+  assert.equal(view.requests.length, 1);
+  assert.equal(view.writes.length, 2);
+});
+
+test("ending the chat stops requests until the user resumes and requires explicit memory saving", async () => {
+  const view = await conversation();
+  await view.consent.allowEmberSharing("a");
+  view.draft().onChangeText("I can't sleep");
+  view.render();
+  await view.send();
+  view.render();
+  view.draft().onChangeText("今天先这样");
+  view.render();
+  await view.send();
+  view.render();
+  assert.equal(view.play(), undefined);
+  assert.equal(view.requests.length, 1);
+  assert.equal(view.saved.length, 0);
+  assert.equal(view.footer().summary, "I can't sleep");
+  await view.footer().onSave("Edited");
+  assert.deepEqual(view.saved, [{ user: "a", action: "note", text: "Edited" }]);
+  view.footer().onResume();
+  view.render();
+  assert.equal(view.draft().value, "");
+});
+
+test("a reset on another device excludes older chat, profile and summary", async () => {
+  const view = await conversation([
+    { id: "1", role: "user", content: "Old", created_at: "2025-01-01T00:00:00Z" },
+    { id: "2", role: "assistant", content: "Old reply", created_at: "2025-01-01T00:01:00Z" },
+  ]);
+  await view.consent.allowEmberSharing("a");
+  view.setMemory({ revision: 1, enabled: false, context_after: "2025-12-31T00:00:00Z", summary: null });
+  view.draft().onChangeText("Hello");
+  view.render();
+  await view.send();
+  view.render();
+  assert.equal(view.sent[0].length, 1);
+  assert.equal(view.sent[0][0].content, "Hello");
+  assert.equal(view.requests[0].revision, 1);
+  assert.equal(view.requests[0].profile, undefined);
+  assert.equal(view.requests[0].memory, undefined);
+  assert.equal(view.writes[0].memory_revision, 1);
+  assert.equal(view.writes[1].memory_revision, 1);
+  assert.equal(view.requests.length, 1);
+});
+
+test("reset during a reply or immediately before insertion never revives the old conversation", async () => {
+  for (const stage of ["stream", "insert"]) {
+    const view = await conversation();
+    await view.consent.allowEmberSharing("a");
+    view.draft().onChangeText("I can't sleep");
+    view.render();
+    const reset = { revision: 1, enabled: false, context_after: "2026-01-01T00:00:00Z", summary: null };
+    if (stage === "stream") view.onReply(() => view.setMemory(reset));
+    else view.beforeInsert(row => row.role === "assistant");
+    await view.send();
+    view.render();
+    assert.equal(view.list().data.at(-1).failed, true);
+    assert.equal(view.writes.length, 1);
+    assert.equal(view.play(), undefined);
+    assert.equal(view.requests.length, 1);
+    assert.equal(view.frames.size, 0);
+  }
+});
+
+test("manual recommendations cannot use a prior conversation after clearing memory", async () => {
+  const view = await conversation([
+    { id: "1", role: "user", content: "I can't sleep", created_at: "2025-01-01T00:00:00Z" },
+    { id: "2", role: "assistant", content: "I'm here.", created_at: "2025-01-01T00:00:01Z" },
+  ], { revision: 1, enabled: true, context_after: "2025-12-31T00:00:00Z", summary: null });
+  assert.equal(view.suggest().disabled, true);
+  view.suggest().onPress();
+  view.render();
+  assert.equal(view.play(), undefined);
+  assert.equal(view.list().data.length, 3);
+});
+
+test("a failed reply after a memory reset stays visible when a later message gets music", async () => {
+  const view = await conversation([], {
+    revision: 1, enabled: false, context_after: "2025-12-31T00:00:00Z", summary: null,
+  });
+  await view.consent.allowEmberSharing("a");
+  view.onReply(() => { throw new Error("Disconnected"); });
+  view.draft().onChangeText("First message");
+  view.render();
+  await view.send();
+  view.render();
+  const before = view.list().data.map(item => item.content);
+  view.onReply(() => {});
+  view.draft().onChangeText("I can't sleep");
+  view.render();
+  await view.send();
+  view.render();
+  assert.deepEqual(view.list().data.slice(0, -2).map(item => item.content), before);
+  assert.equal(view.list().data[2].failed, true);
+  assert.equal(view.play().accessibilityLabel, "Play You Can Rest Now, 6:50");
 });
 
 test("Profile offers withdrawal, preserves consent on cancel and clears it on deletion", async () => {

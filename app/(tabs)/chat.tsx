@@ -1,11 +1,12 @@
 import { allowEmberSharing, canShareWithEmber } from "../../lib/consent";
-import { mentionsSelfHarm } from "../../lib/crisis";
+import { detectMode, isClosing, nextTrack, type EmberMode } from "../../lib/emberActions";
+import { ClosingActions, ModeButtons, MusicFeedback } from "../../components/EmberActions";
 import { createChatScroll } from "../../lib/chatScroll";
-import { isMusicCrisis, isMusicRefusal, musicTimeLimit, recommendMusic } from "../../lib/musicRecommendation";
+import { isMusicCrisis, isMusicRefusal, isMusicRequest, musicTimeLimit, recommendMusic } from "../../lib/musicRecommendation";
 import { TRACKS, formatTrackDuration } from "../../lib/meditationTracks";
 import { requestMeditation } from "../../lib/meditationRequest";
 import { useReducedMotion } from "../../lib/motion";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   View,
@@ -20,13 +21,13 @@ import {
   ActivityIndicator,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "../../constants/colors";
 import { useAuth } from "../../context/AuthContext";
 import { supabase } from "../../lib/supabase";
-import { loadHistory, loadMemoryMessages, saveMemory, type Memory } from "../../lib/history";
+import { changeMemory, readMemory, filterContext, loadHistory, loadMemoryMessages, saveMemory, type Memory } from "../../lib/history";
 import {
   EmberError,
   MAX_MESSAGE_LENGTH,
@@ -41,7 +42,8 @@ interface Msg {
   content: string;
   createdAt: Date;
   failed?: boolean;
-  music?: { userId: string; trackId: number; reason: string };
+  created_at?: string;
+  music?: { userId: string; trackId: number; reason: string; limit: number; liked?: boolean; onSwap: () => void; onLike: () => void };
 }
 
 const WELCOME: Msg = {
@@ -50,26 +52,6 @@ const WELCOME: Msg = {
   content: "I'm here for you. How are you feeling today?",
   createdAt: new Date(),
 };
-
-type QuickAction = {
-  label: string;
-  prompt: string;
-};
-
-const QUICK_ACTIONS: QuickAction[] = [
-  {
-    label: "Reflect",
-    prompt: "Help me reflect on what I'm carrying today.",
-  },
-  {
-    label: "Encourage me",
-    prompt: "I could use some encouragement right now.",
-  },
-  {
-    label: "Help me calm",
-    prompt: "Help me find calm. Let's breathe together.",
-  },
-];
 
 function formatTime(d: Date): string {
   const hours = d.getHours();
@@ -80,8 +62,21 @@ function formatTime(d: Date): string {
   return `${h}:${m} ${ampm}`;
 }
 
+// Visible history survives a reset, but it cannot drive new actions.
+function currentMessages(messages: Msg[], memory: Memory | null): Msg[] {
+  if (!memory?.context_after) return messages;
+  return filterContext(messages.filter(
+    (item): item is Msg & { created_at: string } => !!item.created_at
+  ), memory);
+}
+
 // Keep the suggestion in the view only. Never include it in chat history or memory.
-function withMusic(messages: Msg[], userId: string, requested = false): Msg[] {
+function withMusic(messages: Msg[], userId: string, feedback: {
+  onSwap: () => void;
+  onLike: () => void;
+  excluded: number[];
+  liked?: number;
+}, requested = false): Msg[] {
   const reply = messages.at(-1);
   if (!reply || reply.role !== "assistant" || reply.failed || !reply.content.trim() || reply.music) {
     return messages;
@@ -96,9 +91,17 @@ function withMusic(messages: Msg[], userId: string, requested = false): Msg[] {
   const text = requested ? request : user?.content;
   if (!text) return messages;
   const context = requested ? user : previous;
-  const suggestion = recommendMusic(text, context?.role === "user" ? context.content : undefined, TRACKS);
+  const suggestion = recommendMusic(text, context?.role === "user" ? context.content : undefined, TRACKS, feedback.excluded);
   if (!suggestion) return messages;
-  return [...messages.slice(0, -1), { ...reply, music: { userId, ...suggestion } }];
+  const preferred = feedback.liked;
+  const previousTrack = TRACKS.find(track => track.id === preferred);
+  if (previousTrack && !feedback.excluded.includes(previousTrack.id) &&
+      previousTrack.durationSeconds <= suggestion.limit && requested &&
+      suggestion.trackId === 5 && !isMusicRequest(user?.content ?? "")) {
+    suggestion.trackId = previousTrack.id;
+    suggestion.reason = /[\u3400-\u9fff]/.test(text) ? "你刚才觉得这首适合你。" : "You liked this track earlier.";
+  }
+  return [...messages.slice(0, -1), { ...reply, music: { userId, ...suggestion, onSwap: feedback.onSwap, onLike: feedback.onLike, liked: feedback.liked === suggestion.trackId } }];
 }
 
 function showImmediateSupport(chinese: boolean) {
@@ -131,7 +134,7 @@ function explainUnavailableMusic(messages: Msg[]) {
     : "No suggestion for this conversation. You can choose a track in Meditate.");
 }
 
-function MusicCard({ music }: { music: NonNullable<Msg["music"]> }) {
+function MusicCard({ music, disabled }: { music: NonNullable<Msg["music"]>; disabled: boolean }) {
   const track = TRACKS.find(item => item.id === music.trackId);
   if (!track) return null;
   const duration = formatTrackDuration(track.durationSeconds);
@@ -140,6 +143,7 @@ function MusicCard({ music }: { music: NonNullable<Msg["music"]> }) {
       <Text style={styles.musicReason}>{music.reason}</Text>
       <Pressable
         accessibilityRole="button"
+        disabled={disabled}
         accessibilityLabel={`Play ${track.title}, ${duration}`}
         style={styles.musicPlay}
         onPress={() => {
@@ -152,6 +156,7 @@ function MusicCard({ music }: { music: NonNullable<Msg["music"]> }) {
         <Text style={styles.musicTitle}>{track.title}</Text>
         <Text style={styles.musicReason}>{duration}</Text>
       </Pressable>
+      <MusicFeedback liked={!!music.liked} onLike={music.onLike} onSwap={music.onSwap} disabled={disabled} />
     </View>
   );
 }
@@ -175,7 +180,7 @@ function renderReply(content: string) {
   return parts;
 }
 
-const MessageRow = React.memo(function MessageRow({ item }: { item: Msg }) {
+const MessageRow = React.memo(function MessageRow({ item, disabled }: { item: Msg; disabled?: boolean }) {
   const assistant = item.role === "assistant";
   return (
     <View style={assistant ? styles.emberRow : styles.userRow}>
@@ -186,7 +191,7 @@ const MessageRow = React.memo(function MessageRow({ item }: { item: Msg }) {
           <Text selectable style={styles.bubbleText}>
             {assistant ? renderReply(item.content) : item.content}
           </Text>
-          {item.music && <MusicCard music={item.music} />}
+          {item.music && <MusicCard music={item.music} disabled={!!disabled} />}
           {item.id !== "welcome" && (
             <Text style={styles.timestamp}>{formatTime(item.createdAt)}</Text>
           )}
@@ -197,6 +202,7 @@ const MessageRow = React.memo(function MessageRow({ item }: { item: Msg }) {
 });
 
 const renderItem = ({ item }: { item: Msg }) => <MessageRow item={item} />;
+const renderDisabledItem = ({ item }: { item: Msg }) => <MessageRow item={item} disabled />;
 const messageKey = (item: Msg) => item.id;
 
 export default function Chat() {
@@ -206,6 +212,7 @@ export default function Chat() {
 
 function Conversation({ userId, email }: { userId: string; email?: string }) {
   const [loading, setLoading] = useState(true);
+  const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [loadFailed, setLoadFailed] = useState(false);
   const active = useRef(false);
@@ -213,6 +220,13 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
   const [messages, setMessages] = useState<Msg[]>([WELCOME]);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [mode, setMode] = useState<EmberMode | undefined>(undefined);
+  const [closing, setClosing] = useState<{ chinese: boolean; summary: string } | undefined>(undefined);
+  const excluded = useRef<number[]>([]);
+  const liked = useRef<number | undefined>(undefined);
+  const [musicNotice, setMusicNotice] = useState("");
+  const sessionStart = useRef(0);
+  const crisisInSession = useRef(false);
   const listRef = useRef<FlatList<Msg>>(null);
   const reducedMotion = useReducedMotion();
   const reduceMotionRef = useRef(reducedMotion);
@@ -224,7 +238,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
   // Per-user context Ember is given each turn (name + wellness profile + memory)
   const contextRef = useRef<EmberContext>({});
   const memoryRef = useRef<Memory | null>(null);
-  const memoryAvailable = useRef(false);
+
   const turnsRef = useRef(0);
 
   useEffect(() => {
@@ -246,18 +260,20 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       ]);
 
       if (cancelled) return;
-      if (profileResult.error || insightResult.error || history.memoryError) {
+      if (history.memoryError) throw new Error("Memory unavailable");
+      if (profileResult.error || insightResult.error) {
         Alert.alert("Some context is unavailable", "Ember may have less context for this conversation.");
       }
       const prof = profileResult.data;
       const ins = insightResult.data;
-      memoryAvailable.current = !history.memoryError;
+
       turnsRef.current = history.turns;
       const loaded: Msg[] = history.messages.map((d) => ({
         id: d.id,
         role: d.role as "user" | "assistant",
         content: d.content,
         createdAt: new Date(d.created_at),
+        created_at: d.created_at,
       }));
       setMessages([WELCOME, ...loaded]);
 
@@ -277,7 +293,10 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
         if (ins.growth) profile += ` Growth focus: ${ins.growth}`;
       }
       memoryRef.current = history.memory;
-      contextRef.current = { name, profile, memory: history.memory?.summary ?? "" };
+      setMemoryEnabled(history.memory?.enabled !== false);
+      contextRef.current = { name, profile: history.memory?.context_after ? undefined : profile };
+      sessionStart.current = loaded.length + 1;
+      crisisInSession.current = currentMessages(loaded, history.memory).slice(-4).some(m => m.role === "user" && isMusicCrisis(m.content));
       setLoading(false);
     })().catch(() => {
       if (!cancelled) {
@@ -299,10 +318,106 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
     if (replyFrame.current !== undefined) cancelAnimationFrame(replyFrame.current);
   }, [scroll]);
 
+  // Profile can change the memory boundary while the chat tab remains mounted.
+  useFocusEffect(useCallback(() => {
+    if (loading || busy.current) return;
+    let cancelled = false;
+    readMemory(supabase, userId).then(current => {
+      if (cancelled || busy.current || !active.current) return;
+      if (current?.revision !== memoryRef.current?.revision) {
+        setClosing(undefined);
+        setMode(undefined);
+        excluded.current = [];
+        liked.current = undefined;
+        setMusicNotice("");
+        setLoadAttempt(n => n + 1);
+      }
+      setMemoryEnabled(current?.enabled !== false);
+    }).catch(() => {
+      if (!cancelled) setMemoryEnabled(false);
+    });
+    return () => { cancelled = true; };
+  }, [userId, loading]));
+
+  const activeMusic = useRef<Msg["music"]>(undefined);
+  useEffect(() => {
+    activeMusic.current = messages.at(-1)?.music;
+    if (activeMusic.current?.liked) liked.current = activeMusic.current.trackId;
+  }, [messages]);
+  const feedback = {
+    liked: liked.current,
+    excluded: excluded.current,
+    onLike: () => {
+      if (busy.current) return;
+      if (activeMusic.current?.liked) liked.current = undefined;
+      setMessages(current => {
+        const last = current.at(-1);
+        if (!last?.music) return current;
+        const music = last.music;
+        return [...current.slice(0, -1), { ...last, music: { ...music, liked: !music.liked } }];
+      });
+    },
+    onSwap: () => {
+      if (busy.current) return;
+      const music = activeMusic.current;
+      if (!music) return;
+      const next = nextTrack(TRACKS, [...excluded.current, music.trackId], music.limit);
+      const chinese = /[\u3400-\u9fff]/.test(music.reason);
+      if (next === undefined) {
+        setMusicNotice(chinese ? "没有其他符合时长的曲目了。" : "No other tracks fit your time limit.");
+        return;
+      }
+      excluded.current.push(music.trackId);
+      if (liked.current === music.trackId) liked.current = undefined;
+      setMusicNotice("");
+      setMessages(current => {
+        const last = current.at(-1);
+        if (!last?.music || last.music.trackId !== music.trackId) return current;
+        return [...current.slice(0, -1), { ...last, music: {
+          ...music, trackId: next, liked: liked.current === next,
+          reason: chinese ? "换一首纯音乐，给自己一点时间。" : "Another instrumental track for a quiet moment.",
+        } }];
+      });
+    },
+  };
+
+  const closeConversation = (chinese: boolean) => {
+    const recent = currentMessages(messages.slice(sessionStart.current), memoryRef.current);
+    if (crisisInSession.current) {
+      showImmediateSupport(chinese);
+      return;
+    }
+    const lastUser = recent.slice().reverse().find(m => m.role === "user");
+    Keyboard.dismiss();
+    setMode(undefined);
+    setMessages(m => m.map(item => item.music ? { ...item, music: undefined } : item));
+    setClosing({ chinese, summary: lastUser?.content ?? "" });
+    setMusicNotice("");
+    scroll.sent();
+    scroll.layoutChanged();
+  };
+
+  const saveClosing = async (text: string) => {
+    if (busy.current || !active.current || memoryRef.current?.enabled === false) {
+      throw new Error("Memory is unavailable.");
+    }
+    const next = await changeMemory(supabase, userId, memoryRef.current, "note", text);
+    if (!active.current) return;
+    memoryRef.current = next;
+    turnsRef.current = 0;
+  };
+
   const send = async (text: string, approved = false) => {
     const trimmed = text.trim();
-    if (!trimmed || loading || busy.current || !active.current) return;
-    if (mentionsSelfHarm(trimmed)) {
+    if (!trimmed || loading || busy.current || !active.current || closing) return;
+    if (isClosing(trimmed)) {
+      setInput("");
+      closeConversation(/[\u3400-\u9fff]/.test(trimmed));
+      return;
+    }
+    if (isMusicCrisis(trimmed)) {
+      crisisInSession.current = true;
+      setMessages(m => m.map(item => item.music ? { ...item, music: undefined } : item));
       showImmediateSupport(/[\u3400-\u9fff]/.test(trimmed));
     }
     if (trimmed.length > MAX_MESSAGE_LENGTH) {
@@ -339,9 +454,24 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       return;
     }
     let userMsg: Msg;
+    const selectedMode = detectMode(trimmed) ?? mode;
     try {
+      const current = await readMemory(supabase, userId);
+      if (!active.current) {
+        busy.current = false;
+        return;
+      }
+      if (current?.revision !== memoryRef.current?.revision) {
+        turnsRef.current = 0;
+        sessionStart.current = messages.length;
+        excluded.current = [];
+        liked.current = undefined;
+      }
+      memoryRef.current = current;
+      setMemoryEnabled(current?.enabled !== false);
+      if (current?.context_after) contextRef.current = { name: contextRef.current.name };
       const { data, error } = await supabase.from("chat_messages")
-        .insert({ user_id: userId, role: "user", content: trimmed })
+        .insert({ user_id: userId, role: "user", content: trimmed, memory_revision: current?.revision ?? 0 })
         .select("id, created_at")
         .single();
       if (error || !data) throw new Error("Message save failed");
@@ -350,6 +480,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
         role: "user",
         content: trimmed,
         createdAt: new Date(data.created_at),
+        created_at: data.created_at,
       };
     } catch {
       if (active.current) {
@@ -365,6 +496,8 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       return;
     }
     setInput("");
+    setMode(selectedMode);
+    setMusicNotice("");
     scroll.sent();
     setMessages((m) => {
       const last = m.at(-1);
@@ -372,12 +505,13 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       return [...m.slice(0, -1), { ...last, music: undefined }, userMsg];
     });
 
-    const history = [...messages, userMsg]
-      .filter((m) => m.id !== "welcome" && !m.failed)
+    const current = memoryRef.current;
+    const history = currentMessages([...messages, userMsg], current)
+      .filter(m => m.id !== "welcome" && !m.failed)
       .map((m) => ({ role: m.role, content: m.content }));
 
     // Add an empty assistant bubble that fills in as tokens stream.
-    const assistantId = `e-${Date.now()}`;
+    const assistantId = `e-${userMsg.id}`;
     setMessages((m) => [
       ...m,
       { id: assistantId, role: "assistant", content: "", createdAt: new Date() },
@@ -401,24 +535,34 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
             if (active.current) setAssistant(acc);
           });
         },
-        contextRef.current,
+        {
+          ...contextRef.current,
+          mode: selectedMode,
+          revision: current?.revision ?? 0,
+          memory: current?.enabled === false ? undefined : current?.summary ?? undefined,
+        },
         userId
       );
       if (replyFrame.current !== undefined) {
         cancelAnimationFrame(replyFrame.current);
         replyFrame.current = undefined;
       }
+      const latest = await readMemory(supabase, userId);
+      if (!active.current || (latest?.revision ?? 0) !== (current?.revision ?? 0)) {
+        throw new EmberError(409);
+      }
       setAssistant(reply);
-
       let replyTime: string;
       try {
         const { data, error } = await supabase.from("chat_messages")
-          .insert({ user_id: userId, role: "assistant", content: reply })
+          .insert({ user_id: userId, role: "assistant", content: reply, memory_revision: current?.revision ?? 0 })
           .select("created_at")
           .single();
+        if (error?.code === "40001") throw new EmberError(409);
         if (error || !data?.created_at) throw new Error();
         replyTime = data.created_at;
-      } catch {
+      } catch (e) {
+        if (e instanceof EmberError) throw e;
         if (active.current) {
           Alert.alert("Reply may be missing from history", "Copy it before leaving this conversation.");
         }
@@ -426,25 +570,40 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       }
 
       if (!active.current) return;
-      setMessages(m => withMusic(m, userId));
+      setMessages(m => {
+        const saved = m.map(item => item.id === assistantId ? { ...item, created_at: replyTime } : item);
+        if (crisisInSession.current || (selectedMode && selectedMode !== "relax" && !isMusicRequest(trimmed))) return saved;
+        const eligible = currentMessages(saved, current);
+        const card = withMusic(eligible, userId, feedback).at(-1);
+        return card?.id === assistantId ? [...saved.slice(0, -1), card] : saved;
+      });
       turnsRef.current += 1;
-      if (turnsRef.current >= 4 && active.current && memoryAvailable.current) {
+      if (turnsRef.current >= 4 && active.current && current?.enabled !== false) {
         try {
-          const recent = await loadMemoryMessages(supabase, userId, replyTime);
+          const recent = await loadMemoryMessages(supabase, userId, replyTime, current);
           if (!await canShareWithEmber(userId) || !active.current) return;
-          const previous = memoryRef.current;
-          const summary = await updateMemory(recent, previous?.summary ?? "", userId);
+          const previous = current;
+          const summary = await updateMemory(recent, previous?.summary ?? "", userId, current?.revision ?? 0);
           if (!active.current) return;
           // An unchanged summary still covers the newly saved replies.
           if (!await saveMemory(supabase, userId, previous, summary, replyTime)) {
-            memoryAvailable.current = false;
+            const refreshed = await readMemory(supabase, userId);
             if (active.current) {
-              Alert.alert("Memory changed", "Reopen this conversation to refresh Ember’s memory.");
+              setMemoryEnabled(refreshed?.enabled !== false);
+              if (refreshed?.revision !== previous?.revision) {
+                sessionStart.current = messages.length + 2;
+                setMessages(items => items.map(item => item.music ? { ...item, music: undefined } : item));
+                contextRef.current = { name: contextRef.current.name };
+                excluded.current = [];
+                liked.current = undefined;
+              }
+              memoryRef.current = refreshed;
+              turnsRef.current = 0;
+              Alert.alert("Memory changed", "Ember will use your latest memory settings.");
             }
             return;
           }
-          memoryRef.current = { summary, updated_at: replyTime };
-          contextRef.current = { ...contextRef.current, memory: summary };
+          memoryRef.current = { enabled: true, revision: 0, context_after: null, ...previous, summary, updated_at: replyTime };
           turnsRef.current = 0;
         } catch {
           if (active.current) {
@@ -467,20 +626,31 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
     }
   };
 
-  const disabled = loading || sending;
+  const disabled = loading || sending || loadFailed || !!closing;
   const sendDisabled = disabled || !input.trim();
   const last = messages.at(-1);
-  const musicDisabled = disabled || loadFailed || last?.role !== "assistant" || !!last.failed;
+  const musicDisabled = disabled || last?.role !== "assistant" || !!last.failed ||
+    (memoryRef.current?.context_after != null && !currentMessages(messages, memoryRef.current).length);
   const showMusic = () => {
     if (musicDisabled || busy.current) return;
-    const next = withMusic(messages, userId, true);
+    if (crisisInSession.current) {
+      showImmediateSupport(/[\u3400-\u9fff]/.test(messages.at(-2)?.content ?? ""));
+      return;
+    }
+    const eligible = currentMessages(messages, memoryRef.current);
+    if (!eligible.length) {
+      Alert.alert("Start a new conversation", "Send a message or choose a track in Meditate.");
+      return;
+    }
+    const next = withMusic(eligible, userId, feedback, true);
     if (!next.at(-1)?.music) {
-      explainUnavailableMusic(messages);
+      explainUnavailableMusic(eligible);
       return;
     }
     Keyboard.dismiss();
     scroll.sent();
-    setMessages(next);
+    const card = next.at(-1);
+    if (card && card.id === last?.id) setMessages([...messages.slice(0, -1), card]);
     scroll.layoutChanged();
   };
 
@@ -492,6 +662,11 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
           <Ionicons name="flame" size={20} color={Colors.accent.light} />
           <Text accessibilityRole="header" style={styles.headerName}>Ember</Text>
           <Text style={styles.headerRole}>AI companion</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="End conversation"
+            disabled={disabled} style={styles.musicButton}
+            onPress={() => closeConversation(/[\u3400-\u9fff]/.test(messages.at(-2)?.content ?? ""))}>
+            <Ionicons name="checkmark-circle-outline" size={22} color={Colors.secondary} />
+          </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Suggest music"
@@ -526,9 +701,30 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
             <FlatList
               ref={listRef}
               data={messages}
+              ListFooterComponent={closing ? (
+                <View>
+                  <Text style={styles.bubbleText}>
+                    {closing.chinese ? "好，今天就到这里。你可以随时回来。" : "We can leave it here. I’m here whenever you’re ready."}
+                  </Text>
+                  <ClosingActions
+                    key={closing.summary}
+                    chinese={closing.chinese}
+                    summary={closing.summary}
+                    onSave={saveClosing}
+                    onResume={() => {
+                      setClosing(undefined);
+                      excluded.current = [];
+                      liked.current = undefined;
+                      sessionStart.current = messages.length;
+                    }}
+                    memoryEnabled={memoryEnabled}
+                    disabled={sending}
+                  />
+                </View>
+              ) : undefined}
               keyExtractor={messageKey}
               contentContainerStyle={styles.list}
-              renderItem={renderItem}
+              renderItem={disabled ? renderDisabledItem : renderItem}
               onLayout={scroll.layoutChanged}
               onContentSizeChange={scroll.layoutChanged}
               onScrollBeginDrag={scroll.beginDrag}
@@ -542,55 +738,52 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
           )}
 
           <View style={styles.bottomArea}>
-            <View style={styles.quickActions}>
-              {QUICK_ACTIONS.map((a) => (
-                <Pressable
-                  key={a.label}
-                  style={styles.quickBtn}
-                  onPress={() => send(a.prompt)}
-                  accessibilityRole="button"
-                  accessibilityState={{ disabled }}
-                  disabled={disabled}
-                >
-                  <Text style={styles.quickLabel}>{a.label}</Text>
-                </Pressable>
-              ))}
-            </View>
-
-            <View style={styles.inputShell}>
-              <Text style={styles.disclaimer}>
-                In immediate danger? Contact local emergency services.
-              </Text>
-              <View style={styles.inputBar}>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Message Ember..."
-                  accessibilityLabel="Message Ember"
-                  placeholderTextColor={Colors.text.muted}
-                  value={input}
-                  onChangeText={setInput}
-                  multiline
-                  editable={!disabled}
-                />
-                <Pressable
-                  style={[
-                    styles.sendBtn,
-                    sendDisabled && styles.sendDisabled,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Send message"
-                  accessibilityState={{ disabled: sendDisabled }}
-                  disabled={sendDisabled}
-                  onPress={() => send(input)}
-                >
-                  <Ionicons
-                    name="arrow-up"
-                    size={20}
-                    color={Colors.accent.onPrimary}
+            {!closing && (
+              <ModeButtons mode={mode} disabled={disabled} onSelect={value => {
+                setMode(value);
+                if (value === "listen") {
+                  setMusicNotice("");
+                  setMessages(items => items.map(item => item.music ? { ...item, music: undefined } : item));
+                }
+              }} />
+            )}
+            {!!musicNotice && <Text style={styles.musicReason}>{musicNotice}</Text>}
+            {!closing && (
+              <View style={styles.inputShell}>
+                <Text style={styles.disclaimer}>
+                  In immediate danger? Contact local emergency services.
+                </Text>
+                <View style={styles.inputBar}>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Message Ember..."
+                    accessibilityLabel="Message Ember"
+                    placeholderTextColor={Colors.text.muted}
+                    value={input}
+                    onChangeText={setInput}
+                    multiline
+                    editable={!disabled}
                   />
-                </Pressable>
+                  <Pressable
+                    style={[
+                      styles.sendBtn,
+                      sendDisabled && styles.sendDisabled,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel="Send message"
+                    accessibilityState={{ disabled: sendDisabled }}
+                    disabled={sendDisabled}
+                    onPress={() => send(input)}
+                  >
+                    <Ionicons
+                      name="arrow-up"
+                      size={20}
+                      color={Colors.accent.onPrimary}
+                    />
+                  </Pressable>
+                </View>
               </View>
-            </View>
+            )}
           </View>
         </KeyboardAvoidingView>
       </SafeAreaView>
@@ -620,10 +813,9 @@ const styles = StyleSheet.create({
     color: Colors.text.secondary,
     fontSize: 14,
     fontFamily: "DMSans_400Regular",
-    flexShrink: 1,
+    flex: 1,
   },
   musicButton: {
-    marginLeft: "auto",
     width: 44,
     height: 44,
     alignItems: "center",
@@ -701,12 +893,6 @@ const styles = StyleSheet.create({
     borderTopColor: Colors.borderSoft,
     paddingHorizontal: 16,
     paddingBottom: 12,
-  },
-  quickActions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    columnGap: 8,
-    justifyContent: "space-around",
   },
   quickBtn: {
     minHeight: 44,

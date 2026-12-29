@@ -14,6 +14,7 @@ import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { Colors } from "../../constants/colors";
+import EmberMemory from "../../components/EmberMemory";
 import { useAuth } from "../../context/AuthContext";
 import { clearEmberSharing } from "../../lib/consent";
 import { clearPendingJourney } from "../../lib/journey";
@@ -39,6 +40,7 @@ export default function Profile() {
   const [chatCount, setChatCount] = useState<number | null>(null);
   const [insightCount, setInsightCount] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
+  const [showMemory, setShowMemory] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [saving, setSaving] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -260,6 +262,12 @@ export default function Profile() {
 
           <Text style={styles.sectionTitle}>Settings</Text>
           <View style={styles.menuCard}>
+            <MenuRow
+              icon="sparkles-outline"
+              label="Ember memory"
+              onPress={() => { if (userId && !inFlight.current) setShowMemory(true); }}
+            />
+            <Divider />
             <MenuRow icon="chatbubble-outline" label="Ember sharing" onPress={confirmWithdrawal} />
             <Divider />
             <MenuRow
@@ -289,6 +297,15 @@ export default function Profile() {
           </Pressable>
         </ScrollView>
       </SafeAreaView>
+
+      {showMemory && userId && (
+        <EmberMemory
+          key={userId}
+          userId={userId}
+          reducedMotion={reducedMotion}
+          onClose={() => setShowMemory(false)}
+        />
+      )}
 
       {/* Edit name modal */}
       <Modal visible={editing} transparent animationType={reducedMotion ? "none" : "fade"} onRequestClose={() => { if (!saving) setEditing(false); }}>

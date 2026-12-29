@@ -1,4 +1,5 @@
 import { mentionsSelfHarm } from "./crisis";
+import { nextTrack } from "./emberActions";
 
 type MusicTrack = { id: number; durationSeconds: number };
 
@@ -68,6 +69,11 @@ export function isMusicCrisis(text: string) {
   return mentionsSelfHarm(text) || crisis.test(normalize(text));
 }
 
+export function isMusicRequest(text: string) {
+  const normalized = normalize(text);
+  return !blocked(normalized) && musicRequest.test(normalized);
+}
+
 export function isMusicRefusal(text: string) {
   return refusal.test(normalize(text));
 }
@@ -93,7 +99,8 @@ export function recommendMusic(
   text: string,
   previousUserText: string | undefined,
   tracks: readonly MusicTrack[],
-): { trackId: number; reason: string } | undefined {
+  excluded: readonly number[] = [],
+): { trackId: number; reason: string; limit: number } | undefined {
   const current = normalize(text);
   const previous = normalize(previousUserText ?? "");
   if (!current || blocked(current) || blocked(previous) || deniedFeeling.test(current)) return undefined;
@@ -109,18 +116,18 @@ export function recommendMusic(
   if (!theme && !requested) return undefined;
 
   const chinese = /[\u3400-\u9fff]/.test(current);
-  const fits = (id: number) => tracks.some(track =>
-    track.id === id && track.durationSeconds > 0 && track.durationSeconds <= limit
-  );
-  if (theme && fits(theme.trackId)) {
-    return { trackId: theme.trackId, reason: chinese ? theme.chinese : theme.reason };
+  const preferred = theme && tracks.find(track => track.id === theme.trackId);
+  if (theme && preferred && nextTrack([preferred], excluded, limit) !== undefined) {
+    return { trackId: theme.trackId, reason: chinese ? theme.chinese : theme.reason, limit };
   }
 
-  // Use a neutral alternative when the requested time rules out the themed track.
-  const trackId = [5, 12].find(fits);
+  // Prefer neutral alternatives before offering other tracks within the available time.
+  const neutral = [5, 12].flatMap(id => tracks.filter(track => track.id === id));
+  const trackId = nextTrack(neutral, excluded, limit) ?? nextTrack(tracks, excluded, limit);
   if (trackId === undefined) return undefined;
   return {
     trackId,
+    limit,
     reason: chinese ? "给自己留几分钟，安静地听一首纯音乐。" : "A few minutes of instrumental music just for you.",
   };
 }

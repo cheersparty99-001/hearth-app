@@ -26,6 +26,12 @@ async function send(payload, status, expected, options = {}) {
       assert.equal(init.headers.authorization, "Bearer " + token);
       return Response.json(options.user ?? user, { status: options.authStatus ?? 200 });
     }
+    if (url.includes("/rest/v1/user_memory?")) {
+      assert.equal(new URL(url).searchParams.get("user_id"), "eq.member");
+      assert.equal(init.headers.Authorization, "Bearer SUPABASE_SERVICE_ROLE_KEY");
+      calls.push("state");
+      return Response.json(options.state ?? [], { status: options.stateStatus ?? 200 });
+    }
     if (url.endsWith("/rpc/consume_ember_quota")) {
       calls.push("quota");
       assert.equal(init.headers.Authorization, "Bearer SUPABASE_SERVICE_ROLE_KEY");
@@ -33,6 +39,7 @@ async function send(payload, status, expected, options = {}) {
       return Response.json(options.allowed ?? true, { status: options.quotaStatus ?? 200 });
     }
     calls.push("provider");
+    options.inspect?.(JSON.parse(init.body));
     if (options.fail) return new Response("private provider detail", { status: 500 });
     if (payload.type === "chat") return new Response(options.stream ?? delta + stop);
     return Response.json({ content: [{ text: payload.type === "memory" ? "summary" : '{"title":"ok"}' }] });
@@ -74,16 +81,17 @@ test("reject invalid or oversized inputs before charging", async () => {
 
 test("all operations fail closed on quota denial or outage", async () => {
   for (const input of [chat, memory, insight]) {
-    await send(input, 429, "auth quota", { allowed: false });
-    await send(input, 503, "auth quota", { quotaStatus: 500 });
-    await send(input, 503, "auth quota", { allowed: "true" });
-    await send(input, 502, "auth quota provider", { fail: true });
+    const path = input.type === "insight" ? "auth quota" : "auth state quota";
+    await send(input, 429, path, { allowed: false });
+    await send(input, 503, path, { quotaStatus: 500 });
+    await send(input, 503, path, { allowed: "true" });
+    await send(input, 502, path + " provider", { fail: true });
   }
 });
 
 test("valid requests retain streaming, memory and insight responses", async () => {
-  assert.equal(await send(chat, 200, "auth quota provider"), "hi");
-  assert.equal(JSON.parse(await send(memory, 200, "auth quota provider")).summary, "summary");
+  assert.equal(await send(chat, 200, "auth state quota provider"), "hi");
+  assert.equal(JSON.parse(await send(memory, 200, "auth state quota provider")).summary, "summary");
   assert.equal(JSON.parse(await send(insight, 200, "auth quota provider")).title, "ok");
 });
 
@@ -99,17 +107,45 @@ test("only a completed message gets an end marker, without changing legacy text"
       controller.close();
     },
   });
-  assert.equal(await send(chat, 200, "auth quota provider", { stream, accept: confirmedStream }), "你好\0");
-  assert.equal(await send(chat, 200, "auth quota provider"), "hi");
+  assert.equal(await send(chat, 200, "auth state quota provider", { stream, accept: confirmedStream }), "你好\0");
+  assert.equal(await send(chat, 200, "auth state quota provider"), "hi");
 });
 
 test("a partial response followed by an error or early EOF fails in both protocols", async () => {
   for (const accept of [undefined, confirmedStream]) {
     for (const tail of ["", "data: [DONE]\n", "data: {\n", 'data: {"type":"error","error":"private detail"}\n']) {
       await assert.rejects(
-        send(chat, 200, "auth quota provider", { stream: delta + tail, accept }),
+        send(chat, 200, "auth state quota provider", { stream: delta + tail, accept }),
         /^Error: Ember stream interrupted$/
       );
     }
   }
+});
+
+test("mode instructions are bounded and do not change the number of provider calls", async () => {
+  for (const mode of ["listen", "reflect", "relax"]) {
+    await send({ ...chat, context: { mode, revision: 0 } }, 200, "auth state quota provider", {
+      inspect: payload => {
+        assert.match(payload.system, /Safety overrides/);
+        assert.match(payload.system, { listen: /Do not give advice/, reflect: /what happened/, relax: /quiet pause/ }[mode]);
+        assert.deepEqual(payload.messages, chat.messages);
+      },
+    });
+  }
+  for (const context of [{ mode: "arbitrary" }, { revision: -1 }, { revision: "1" }]) {
+    await send({ ...chat, context }, 400, "auth");
+  }
+});
+
+test("memory changes stop stale and legacy requests before the model or quota", async () => {
+  const state = [{ revision: 2, enabled: false }];
+  for (const payload of [chat, memory, { ...memory, revision: 2 },
+    { ...chat, context: { revision: 1 } },
+    { ...chat, context: { revision: 2, memory: "old" } },
+    { ...chat, context: { revision: 2, profile: "old" } }]) {
+    await send(payload, 409, "auth state", { state });
+  }
+  await send({ ...chat, context: { revision: 2 } }, 200, "auth state quota provider", { state });
+  await send(chat, 503, "auth state", { stateStatus: 503 });
+  await send(chat, 503, "auth state", { state: [{}] });
 });

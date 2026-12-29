@@ -2,12 +2,15 @@ import { fetch as expoFetch } from "expo/fetch";
 import { supabase } from "./supabase";
 import { canShareWithEmber } from "./consent";
 import { config } from "./config";
+import type { EmberMode } from "./emberActions";
 
 const FN_URL = `${config.supabaseUrl}/functions/v1/ember-chat`;
 const CONFIRMED_STREAM = "application/vnd.hearth.ember-stream";
 export const MAX_MESSAGE_LENGTH = 4000;
 
 export type EmberContext = {
+  mode?: EmberMode;
+  revision?: number;
   name?: string;
   profile?: string;
   memory?: string;
@@ -18,7 +21,9 @@ type ChatMessage = { role: "user" | "assistant"; content: string };
 export class EmberError extends Error {
   constructor(status: number) {
     super(
-      status === 401 || status === 403
+      status === 409
+        ? "Ember’s memory changed. Please try again."
+        : status === 401 || status === 403
         ? "Please sign in again to chat with Ember."
         : status === 429
           ? "You've reached Ember's usage limit. Please try again later."
@@ -77,6 +82,8 @@ export async function chatWithEmberStream(
     type: "chat",
     messages: recentMessages(messages),
     context: context && {
+      mode: context.mode,
+      revision: context.revision,
       name: context.name?.slice(0, 128),
       profile: context.profile?.slice(0, 2000),
       memory: context.memory?.slice(0, 4000),
@@ -116,10 +123,12 @@ export async function chatWithEmberStream(
 export async function updateMemory(
   messages: ChatMessage[],
   previous: string,
-  expectedUserId: string
+  expectedUserId: string,
+  revision?: number
 ): Promise<string> {
   const res = await request({
     type: "memory",
+    revision,
     messages: recentMessages(messages),
     previous: previous.slice(0, 4000),
   }, expectedUserId);

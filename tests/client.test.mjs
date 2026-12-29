@@ -137,3 +137,13 @@ test("a read failure after a partial response rejects the reply", async () => {
   const { api } = setup(session, new Response(stream, { headers: streamHeaders }));
   await assert.rejects(api.chatWithEmberStream(messages, () => {}, undefined, "member"), /Disconnected/);
 });
+
+test("mode and memory revision travel only in the appropriate requests", async () => {
+  const { api, calls } = setup(session, new Response("Hello"));
+  await api.chatWithEmberStream(messages, () => {}, { mode: "listen", revision: 2 }, "member");
+  assert.deepEqual(calls[0].body.context, { mode: "listen", revision: 2 });
+  const summary = setup(session, Response.json({ summary: "ok" }));
+  await summary.api.updateMemory(messages, "", "member", 2);
+  assert.equal(summary.calls[0].body.revision, 2);
+  assert.equal(summary.calls[0].body.context, undefined);
+});

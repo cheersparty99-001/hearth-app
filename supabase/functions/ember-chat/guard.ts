@@ -3,6 +3,11 @@ export { verifiedUser } from "../_shared/auth.ts";
 
 const MAX_BYTES = 128 * 1024;
 
+function validRevision(value: unknown) {
+  return value === undefined || (typeof value === "number" && Number.isInteger(value)
+    && value >= 0 && value <= 2147483647);
+}
+
 export async function readInput(req: Request) {
   const reader = req.body?.getReader();
   if (!reader) return null;
@@ -32,7 +37,7 @@ function optionalText(value: unknown, max: number) {
 }
 
 export function validInput(body: unknown): boolean {
-  if (!fields(body, ["type", "messages", "context", "previous", "answers"])) return false;
+  if (!fields(body, ["type", "messages", "context", "previous", "answers", "revision"])) return false;
   if (body.type === "insight") {
     return fields(body, ["type", "answers"]) && Array.isArray(body.answers) &&
       body.answers.length > 0 && body.answers.length <= 15 &&
@@ -44,11 +49,13 @@ export function validInput(body: unknown): boolean {
   if (body.type === "chat") {
     if (!fields(body, ["type", "messages", "context"])) return false;
     const c = body.context;
-    if (c !== undefined && (!fields(c, ["name", "profile", "memory"]) ||
+    if (c !== undefined && (!fields(c, ["name", "profile", "memory", "mode", "revision"]) ||
+      !validRevision(c.revision) ||
+      (c.mode !== undefined && !["listen", "reflect", "relax"].includes(c.mode as string)) ||
       !optionalText(c.name, 128) || !optionalText(c.profile, 2000) ||
       !optionalText(c.memory, 4000))) return false;
   } else if (body.type === "memory") {
-    if (!fields(body, ["type", "messages", "previous"]) ||
+    if (!fields(body, ["type", "messages", "previous", "revision"]) || !validRevision(body.revision) ||
       !optionalText(body.previous, 4000)) return false;
   } else return false;
 
@@ -61,6 +68,30 @@ export function validInput(body: unknown): boolean {
     total += m.content.length;
   }
   return total <= 16000 && (body.type === "memory" || messages.at(-1).role === "user");
+}
+
+// An old client may still hold a summary or the full pre-reset transcript.
+export async function currentMemoryVersion(userId: string, body: any): Promise<boolean> {
+  const key = setting("SUPABASE_SERVICE_ROLE_KEY");
+  const url = new URL(setting("SUPABASE_URL") + "/rest/v1/user_memory");
+  url.searchParams.set("user_id", "eq." + userId);
+  url.searchParams.set("select", "revision,enabled");
+  const res = await fetch(url.toString(), {
+    headers: { apikey: key, Authorization: "Bearer " + key },
+    signal: AbortSignal.timeout(5000),
+    redirect: "error",
+  });
+  if (!res.ok) throw new Error("Memory state unavailable");
+  const rows = await res.json();
+  if (!Array.isArray(rows) || rows.length > 1) throw new Error("Invalid memory state");
+  const state = rows[0];
+  if (rows.length && (!state || !Number.isInteger(state.revision) || typeof state.enabled !== "boolean")) {
+    throw new Error("Invalid memory state");
+  }
+  const revision = body.type === "chat" ? body.context?.revision : body.revision;
+  if ((revision ?? 0) !== (state?.revision ?? 0)) return false;
+  if (state?.enabled === false && (body.type === "memory" || body.context?.memory)) return false;
+  return !(state?.revision > 0 && body.context?.profile);
 }
 
 export async function consumeQuota(userId: string): Promise<boolean> {
