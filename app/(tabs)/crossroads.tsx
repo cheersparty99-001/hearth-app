@@ -1,5 +1,5 @@
 import { Ionicons, MaterialIcons } from "@expo/vector-icons";
-import React, { useRef, useState } from "react";
+import React, { useLayoutEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -21,7 +21,7 @@ import {
   WellnessDimension,
 } from "../../constants/questions";
 import { useAuth } from "../../context/AuthContext";
-import { pendingJourney, clearPendingJourney } from "../../lib/journey";
+import { pendingJourney, clearPendingJourney, setJourneyPreview } from "../../lib/journey";
 import { supabase } from "../../lib/supabase";
 
 export default function Crossroads() {
@@ -31,6 +31,12 @@ export default function Crossroads() {
   const [answers, setAnswers] = useState<Record<number, ChoiceId>>({});
   const [submitting, setSubmitting] = useState(false);
   const inFlight = useRef(false);
+  const mounted = useRef(false);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   const question = QUESTIONS[index];
   const selected = answers[question.id];
@@ -76,6 +82,7 @@ export default function Crossroads() {
       // Keep the same ID if the server committed but its response was lost.
       const ordered = choices.join("");
       const submissionId = await pendingJourney(user.id, ordered);
+      if (!mounted.current) return;
       const profile = PROFILES[topDimension];
       const { error } = await supabase.rpc("save_journey", {
         p_user_id: user.id,
@@ -87,28 +94,24 @@ export default function Crossroads() {
         p_growth: profile.growth,
       });
       if (error) throw error;
+      if (!mounted.current) return;
 
-      router.push({
-        pathname: "/(tabs)/insight",
-        params: {
-          stress: scores.stress,
-          anxiety: scores.anxiety,
-          depression: scores.depression,
-          sleep: scores.sleep,
-          topDimension,
-        },
-      });
+      setJourneyPreview(user.id, scores);
+      router.push("/(tabs)/insight");
 
       await clearPendingJourney(user.id).catch(() => {
-        Alert.alert("Profile saved", "Could not clear the saved retry on this device.");
+        if (mounted.current) Alert.alert("Profile saved", "Could not clear the saved retry on this device.");
       });
+      if (!mounted.current) return;
       setIndex(0);
       setAnswers({});
     } catch {
-      Alert.alert("Could not confirm your profile", "Please try again with the same answers.");
+      if (mounted.current) {
+        Alert.alert("Could not confirm your profile", "Please try again with the same answers.");
+      }
     } finally {
       inFlight.current = false;
-      setSubmitting(false);
+      if (mounted.current) setSubmitting(false);
     }
   };
 

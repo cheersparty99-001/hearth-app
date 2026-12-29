@@ -3,6 +3,8 @@ import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import type { ColorValue } from "react-native";
 import { Colors } from "../../constants/colors";
+import { useAuth } from "../../context/AuthContext";
+import { clearJourneyPreview } from "../../lib/journey";
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
@@ -27,8 +29,14 @@ function TabIcon({
 }
 
 export default function TabsLayout() {
+  const { user } = useAuth();
+  const userId = user?.id;
+  React.useLayoutEffect(() => clearJourneyPreview, [userId]);
+  if (!userId) return null;
+
   return (
     <Tabs
+      key={userId}
       screenOptions={{
         headerShown: false,
         tabBarStyle: {

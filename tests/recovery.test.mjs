@@ -66,6 +66,22 @@ test("PKCE recovery uses the original device and only the exchanged token can up
   assert.equal(calls[3].method, "PUT");
 });
 
+test("confirmed survey scores are visible once, only to the submitting account", () => {
+  const { setJourneyPreview, takeJourneyPreview, clearJourneyPreview } = load("journey");
+  const scores = { stress: 4, anxiety: 4, depression: 4, sleep: 3 };
+  for (let submission = 0; submission < 2; submission++) {
+    setJourneyPreview("a", scores);
+    assert.deepEqual(takeJourneyPreview("a"), scores);
+    assert.equal(takeJourneyPreview("a"), undefined);
+  }
+  setJourneyPreview("a", scores);
+  assert.equal(takeJourneyPreview("b"), undefined);
+  assert.equal(takeJourneyPreview("a"), undefined);
+  setJourneyPreview("a", scores);
+  clearJourneyPreview();
+  assert.equal(takeJourneyPreview("a"), undefined);
+});
+
 test("a lost survey response can be retried after relaunch without reusing another account's ID", async () => {
   const storage = new Map();
   let sequence = 0;

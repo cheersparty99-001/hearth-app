@@ -1,12 +1,13 @@
 import { Ionicons } from "@expo/vector-icons";
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useState } from "react";
 import { View, Text, StyleSheet, ScrollView, Pressable } from "react-native";
-import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Colors } from "../../constants/colors";
 import { PROFILES, QUESTIONS, WellnessDimension } from "../../constants/questions";
 import { useAuth } from "../../context/AuthContext";
+import { takeJourneyPreview } from "../../lib/journey";
 import { supabase } from "../../lib/supabase";
 
 type Scores = {
@@ -40,40 +41,25 @@ function topOf(scores: Scores): WellnessDimension {
 export default function Insight() {
   const router = useRouter();
   const { user } = useAuth();
-  const params = useLocalSearchParams<{
-    stress?: string;
-    anxiety?: string;
-    depression?: string;
-    sleep?: string;
-    topDimension?: string;
-  }>();
+  const userId = user?.id;
 
   const [profile, setProfile] = useState<ProfileView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const lastPreview = useRef<string | null>(null);
 
   useFocusEffect(useCallback(() => {
     let active = true;
     setLoadFailed(false);
     setLoading(true);
     setProfile(null);
-    if (!user) {
+    if (!userId) {
       setLoading(false);
       return;
     }
-    // Keep the confirmed submission visible until the next focus.
-    const preview = [params.topDimension, params.stress, params.anxiety, params.depression, params.sleep].join("/");
-    if (lastPreview.current !== preview && params.topDimension &&
-      PROFILES[params.topDimension as WellnessDimension]) {
-      const topDimension = params.topDimension as WellnessDimension;
-      const scores: Scores = {
-        stress: Number(params.stress) || 0,
-        anxiety: Number(params.anxiety) || 0,
-        depression: Number(params.depression) || 0,
-        sleep: Number(params.sleep) || 0,
-      };
+    const preview = takeJourneyPreview(userId);
+    if (preview) {
+      const topDimension = topOf(preview);
       const p = PROFILES[topDimension];
       setProfile({
         name: p.name,
@@ -81,10 +67,9 @@ export default function Insight() {
         description: p.description,
         strengths: p.strengths,
         growth: p.growth,
-        scores,
+        scores: preview,
         topDimension,
       });
-      lastPreview.current = preview;
       setLoading(false);
       return;
     }
@@ -93,7 +78,7 @@ export default function Insight() {
       const { data, error } = await supabase
         .from("insights")
         .select("*")
-        .eq("user_id", user.id)
+        .eq("user_id", userId)
         .order("created_at", { ascending: false })
         .order("id", { ascending: false })
         .limit(1)
@@ -128,15 +113,7 @@ export default function Insight() {
       setLoading(false);
     });
     return () => { active = false; };
-  }, [
-    user,
-    attempt,
-    params.topDimension,
-    params.stress,
-    params.anxiety,
-    params.depression,
-    params.sleep,
-  ]));
+  }, [userId, attempt]));
 
   if (loading) {
     return (

@@ -1,5 +1,23 @@
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
+import type { WellnessDimension } from "../constants/questions";
+
+// Only the next visit to Insights can show the just-confirmed result.
+let preview: { userId: string; scores: Record<WellnessDimension, number> } | undefined;
+
+export function setJourneyPreview(userId: string, scores: Record<WellnessDimension, number>) {
+  preview = { userId, scores };
+}
+
+export function takeJourneyPreview(userId: string) {
+  const current = preview;
+  clearJourneyPreview();
+  return current?.userId === userId ? current.scores : undefined;
+}
+
+export function clearJourneyPreview() {
+  preview = undefined;
+}
 
 const keyFor = (userId: string) => "hearth-journey-" + userId;
 
