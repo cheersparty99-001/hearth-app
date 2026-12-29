@@ -3,6 +3,7 @@ import { supabase } from "./supabase";
 import { config } from "./config";
 
 const FN_URL = `${config.supabaseUrl}/functions/v1/ember-chat`;
+const CONFIRMED_STREAM = "application/vnd.hearth.ember-stream";
 export const MAX_MESSAGE_LENGTH = 4000;
 
 export type EmberContext = {
@@ -42,13 +43,16 @@ function recentMessages(messages: ChatMessage[]) {
   return recent;
 }
 
-async function request(payload: object) {
+async function request(payload: { type: string; [key: string]: unknown }, expectedUserId?: string) {
   const { data: { session }, error } = await supabase.auth.getSession();
-  if (error || !session?.access_token) throw new EmberError(401);
+  if (error || !session?.access_token || (expectedUserId !== undefined && session.user?.id !== expectedUserId)) {
+    throw new EmberError(401);
+  }
   const res = await expoFetch(FN_URL, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      Accept: payload.type === "chat" ? CONFIRMED_STREAM : "application/json",
       apikey: config.supabaseAnonKey,
       Authorization: `Bearer ${session.access_token}`,
     },
@@ -61,7 +65,8 @@ async function request(payload: object) {
 export async function chatWithEmberStream(
   messages: ChatMessage[],
   onDelta: (chunk: string) => void,
-  context?: EmberContext
+  context: EmberContext | undefined,
+  expectedUserId: string
 ): Promise<string> {
   const res = await request({
     type: "chat",
@@ -71,33 +76,48 @@ export async function chatWithEmberStream(
       profile: context.profile?.slice(0, 2000),
       memory: context.memory?.slice(0, 4000),
     },
-  });
+  }, expectedUserId);
   if (!res.body) throw new EmberError(502);
 
   const reader = res.body.getReader();
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const contentType = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+  const confirmed = contentType === CONFIRMED_STREAM;
+  if (!confirmed && contentType !== "text/plain") throw new EmberError(502);
+  let ended = false;
   let full = "";
   while (true) {
     const { done, value } = await reader.read();
+    let chunk = done ? decoder.decode() : decoder.decode(value, { stream: true });
+    if (chunk) {
+      if (ended) throw new EmberError(502);
+      if (confirmed && chunk.endsWith("\0")) {
+        ended = true;
+        chunk = chunk.slice(0, -1);
+      }
+      if (chunk.includes("\0")) throw new EmberError(502);
+      if (chunk) {
+        full += chunk;
+        onDelta(chunk);
+      }
+    }
     if (done) break;
-    const chunk = decoder.decode(value, { stream: true });
-    if (!chunk) continue;
-    full += chunk;
-    onDelta(chunk);
   }
-  if (!full.trim()) throw new EmberError(502);
+  // The deployed legacy endpoint returns plain text without a terminator.
+  if ((confirmed && !ended) || !full.trim()) throw new EmberError(502);
   return full;
 }
 
 export async function updateMemory(
   messages: ChatMessage[],
-  previous: string
+  previous: string,
+  expectedUserId: string
 ): Promise<string> {
   const res = await request({
     type: "memory",
     messages: recentMessages(messages),
     previous: previous.slice(0, 4000),
-  });
+  }, expectedUserId);
   const data = await res.json();
   if (typeof data.summary !== "string" || !data.summary.trim()) throw new EmberError(502);
   return data.summary;

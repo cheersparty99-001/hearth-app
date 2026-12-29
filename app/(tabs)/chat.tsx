@@ -251,7 +251,8 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
           acc += chunk;
           setAssistant(acc);
         },
-        contextRef.current
+        contextRef.current,
+        userId
       );
       setAssistant(reply);
 
@@ -270,7 +271,7 @@ function Conversation({ userId, email }: { userId: string; email?: string }) {
       if (turnsRef.current >= 4 && active.current && memoryAvailable.current) {
         const recent = [...history, { role: "assistant" as const, content: reply }].slice(-12);
         try {
-          const summary = await updateMemory(recent, memoryRef.current);
+          const summary = await updateMemory(recent, memoryRef.current, userId);
           if (!active.current) return;
           if (summary !== memoryRef.current) {
             const { error } = await supabase.from("user_memory").upsert({

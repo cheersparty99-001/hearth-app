@@ -9,6 +9,8 @@ const { outputText } = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 });
 const messages = [{ role: "user", content: "Hello" }];
+const session = { access_token: "session", user: { id: "member" } };
+const streamHeaders = { "Content-Type": "application/vnd.hearth.ember-stream" };
 
 function setup(session, response) {
   const calls = [];
@@ -30,8 +32,8 @@ function setup(session, response) {
 
 function actions(api) {
   return [
-    () => api.chatWithEmberStream(messages, () => {}),
-    () => api.updateMemory(messages, ""),
+    () => api.chatWithEmberStream(messages, () => {}, undefined, "member"),
+    () => api.updateMemory(messages, "", "member"),
     () => api.generateInsight([{ question_id: 1, choice: "a" }]),
   ];
 }
@@ -47,7 +49,7 @@ test("all operations require a session before sending data", async () => {
 });
 
 test("all operations stop at the edge on rate limits", async () => {
-  const { api, calls } = setup({ access_token: "session" }, new Response(null, { status: 429 }));
+  const { api, calls } = setup(session, new Response(null, { status: 429 }));
   for (const action of actions(api)) await assert.rejects(action, /usage limit/);
   assert.equal(calls.length, 3);
   for (const call of calls) {
@@ -57,15 +59,16 @@ test("all operations stop at the edge on rate limits", async () => {
 });
 
 test("chat keeps newest messages and bounds context while streaming", async () => {
-  const { api, calls } = setup({ access_token: "session" }, new Response("你好"));
+  const { api, calls } = setup(session, new Response("你好"));
   const long = "a".repeat(4000);
   const history = [...Array(40).fill({ role: "user", content: long }), ...messages];
   let received = "";
   const reply = await api.chatWithEmberStream(history, (s) => { received += s; }, {
     name: long, profile: long, memory: long + long,
-  });
+  }, "member");
   assert.equal(received, "你好");
   assert.equal(reply, received);
+  assert.equal(calls[0].headers.Accept, streamHeaders["Content-Type"]);
   const { messages: sent, context } = calls[0].body;
   assert.deepEqual(sent, history.slice(-4));
   assert.equal(context.name.length, 128);
@@ -74,10 +77,50 @@ test("chat keeps newest messages and bounds context while streaming", async () =
 });
 
 test("oversize new message is never silently truncated or sent", async () => {
-  const { api, calls } = setup({ access_token: "session" });
+  const { api, calls } = setup(session);
   await assert.rejects(
-    api.chatWithEmberStream([{ role: "user", content: "a".repeat(4001) }], () => {}),
+    api.chatWithEmberStream([{ role: "user", content: "a".repeat(4001) }], () => {}, undefined, "member"),
     /shorten/
   );
   assert.equal(calls.length, 0);
+});
+
+test("a changed account cannot send the previous user's messages or memory", async () => {
+  const { api, calls } = setup({ ...session, user: { id: "other" } });
+  for (const action of actions(api).slice(0, 2)) await assert.rejects(action, /sign in again/);
+  assert.equal(calls.length, 0);
+});
+
+test("confirmed streams never expose the end marker or accept a partial reply", async () => {
+  const bytes = new TextEncoder().encode("你好\0");
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, 1));
+      controller.enqueue(bytes.slice(1, -1));
+      controller.enqueue(bytes.slice(-1));
+      controller.close();
+    },
+  });
+  const { api } = setup(session, new Response(stream, { headers: streamHeaders }));
+  let received = "";
+  const reply = await api.chatWithEmberStream(messages, chunk => { received += chunk; }, undefined, "member");
+  assert.equal(reply, "你好");
+  assert.equal(received, reply);
+  for (const body of ["partial", "partial\0more", "\0", "partial\0\0"]) {
+    const { api } = setup(session, new Response(body, { headers: streamHeaders }));
+    await assert.rejects(api.chatWithEmberStream(messages, () => {}, undefined, "member"), /unavailable/);
+  }
+});
+
+test("a read failure after a partial response rejects the reply", async () => {
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("partial"));
+    },
+    pull(controller) {
+      controller.error(new Error("Disconnected"));
+    },
+  });
+  const { api } = setup(session, new Response(stream, { headers: streamHeaders }));
+  await assert.rejects(api.chatWithEmberStream(messages, () => {}, undefined, "member"), /Disconnected/);
 });

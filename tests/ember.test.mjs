@@ -13,6 +13,9 @@ const message = { role: "user", content: "hello" };
 const chat = { type: "chat", messages: [message] };
 const memory = { ...chat, type: "memory", previous: "" };
 const insight = { type: "insight", answers: [{ question_id: 1, choice: "a" }] };
+const confirmedStream = "application/vnd.hearth.ember-stream";
+const delta = 'data: {"type":"content_block_delta","delta":{"text":"hi"}}\n';
+const stop = 'data: {"type":"message_stop"}\n';
 
 async function send(payload, status, expected, options = {}) {
   const calls = [];
@@ -31,15 +34,19 @@ async function send(payload, status, expected, options = {}) {
     }
     calls.push("provider");
     if (options.fail) return new Response("private provider detail", { status: 500 });
-    if (payload.type === "chat") return new Response('data: {"type":"content_block_delta","delta":{"text":"hi"}}\n');
+    if (payload.type === "chat") return new Response(options.stream ?? delta + stop);
     return Response.json({ content: [{ text: payload.type === "memory" ? "summary" : '{"title":"ok"}' }] });
   };
   const result = await handle(new Request("https://example.test", {
-    method: "POST", headers: token ? { Authorization: "Bearer " + token } : {},
+    method: "POST",
+    headers: { ...(token ? { Authorization: "Bearer " + token } : {}), Accept: options.accept ?? "text/plain" },
     body: typeof payload === "string" ? payload : JSON.stringify(payload),
   }));
   assert.equal(result.status, status);
   assert.equal(calls.join(" "), expected);
+  if (status === 200 && payload?.type === "chat") {
+    assert.equal(result.headers.get("content-type"), options.accept ?? "text/plain; charset=utf-8");
+  }
   const text = await result.text();
   assert.doesNotMatch(text, /private provider detail/);
   return text;
@@ -78,4 +85,31 @@ test("valid requests retain streaming, memory and insight responses", async () =
   assert.equal(await send(chat, 200, "auth quota provider"), "hi");
   assert.equal(JSON.parse(await send(memory, 200, "auth quota provider")).summary, "summary");
   assert.equal(JSON.parse(await send(insight, 200, "auth quota provider")).title, "ok");
+});
+
+test("only a completed message gets an end marker, without changing legacy text", async () => {
+  const bytes = new TextEncoder().encode(
+    'event: ping\r\ndata: {"type":"ping"}\r\n\r\n' + delta.replace("hi", "你好") + stop.trimEnd()
+  );
+  const split = bytes.indexOf(0xe4) + 1;
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, split));
+      controller.enqueue(bytes.slice(split));
+      controller.close();
+    },
+  });
+  assert.equal(await send(chat, 200, "auth quota provider", { stream, accept: confirmedStream }), "你好\0");
+  assert.equal(await send(chat, 200, "auth quota provider"), "hi");
+});
+
+test("a partial response followed by an error or early EOF fails in both protocols", async () => {
+  for (const accept of [undefined, confirmedStream]) {
+    for (const tail of ["", "data: [DONE]\n", "data: {\n", 'data: {"type":"error","error":"private detail"}\n']) {
+      await assert.rejects(
+        send(chat, 200, "auth quota provider", { stream: delta + tail, accept }),
+        /^Error: Ember stream interrupted$/
+      );
+    }
+  }
 });

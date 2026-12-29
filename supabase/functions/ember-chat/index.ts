@@ -23,6 +23,7 @@ If the user expresses suicidal thoughts, encourage immediate support from a trus
 
 const MODEL = "claude-sonnet-4-6";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
+const CONFIRMED_STREAM = "application/vnd.hearth.ember-stream";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -156,44 +157,54 @@ Return ONLY raw JSON, no markdown:
       return json({ error: "Ember unavailable" }, 502);
     }
 
+    // Existing clients expect only text. New clients opt in to an explicit
+    // terminator so a clean EOF from an intermediary cannot certify a partial reply.
+    const confirmed = req.headers.get("accept") === CONFIRMED_STREAM;
+    const reader = upstream.body.getReader();
     const stream = new ReadableStream({
+      cancel() {
+        return reader.cancel();
+      },
       async start(controller) {
-        const reader = upstream.body!.getReader();
-        const decoder = new TextDecoder();
+        const decoder = new TextDecoder("utf-8", { fatal: true });
         const encoder = new TextEncoder();
         let buffer = "";
         try {
           while (true) {
             const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
+            buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
             const lines = buffer.split("\n");
-            buffer = lines.pop() ?? "";
+            buffer = done ? "" : lines.pop() ?? "";
             for (const line of lines) {
               const t = line.trim();
+              if (t === "event: error") throw new Error();
               if (!t.startsWith("data:")) continue;
               const payload = t.slice(5).trim();
               if (!payload || payload === "[DONE]") continue;
-              try {
-                const evt = JSON.parse(payload);
-                if (evt.type === "content_block_delta" && evt.delta?.text) {
-                  controller.enqueue(encoder.encode(evt.delta.text));
-                }
-              } catch {
-                // ignore keepalive lines
+              const evt = JSON.parse(payload);
+              if (evt.type === "error") throw new Error();
+              if (evt.type === "message_stop") {
+                if (confirmed) controller.enqueue(encoder.encode("\0"));
+                controller.close();
+                return;
+              }
+              if (evt.type === "content_block_delta" && typeof evt.delta?.text === "string") {
+                if (evt.delta.text.includes("\0")) throw new Error();
+                controller.enqueue(encoder.encode(evt.delta.text));
               }
             }
+            if (done) throw new Error();
           }
-        } catch (e) {
-          controller.error(e);
-          return;
+        } catch {
+          controller.error(new Error("Ember stream interrupted"));
+        } finally {
+          void reader.cancel().catch(() => {});
         }
-        controller.close();
       },
     });
 
     return new Response(stream, {
-      headers: { ...CORS, "Content-Type": "text/plain; charset=utf-8" },
+      headers: { ...CORS, "Content-Type": confirmed ? CONFIRMED_STREAM : "text/plain; charset=utf-8" },
     });
   } catch {
     return json({ error: "Ember unavailable" }, 502);
